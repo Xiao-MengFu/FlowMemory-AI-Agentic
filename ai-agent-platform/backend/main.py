@@ -1,0 +1,93 @@
+# backend/main.py
+import os
+import sys
+import time
+from pathlib import Path
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from contextlib import asynccontextmanager
+
+# 确保后端根目录在 Python 路径中（适配 uvicorn backend.main:app 启动方式）
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from backend.core.logger import logger
+from backend.core.database import init_db
+from backend.api.endpoints.health import router as health_router
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """应用生命周期管理：启动时初始化 DB，关闭时清理资源"""
+    logger.info("🚀 Starting AI Agent Platform v5.0...")
+    await init_db()
+    logger.info("✅ Database & Core modules initialized.")
+    yield
+    logger.info("🛑 Shutting down AI Agent Platform...")
+
+app = FastAPI(
+    title="AI Agent Platform",
+    description="高度可配置的 AI Agent 可视化搭建平台 (基于 AgentScope)",
+    version="5.0",
+    lifespan=lifespan,
+    docs_url="/docs",
+    redoc_url="/redoc"
+)
+
+# CORS 中间件
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # 生产环境请替换为前端具体域名
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# 🔹 统一异常处理 (对应计划书 11.2 错误码规范)
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "code": exc.status_code,
+            "message": exc.detail,
+            "detail": getattr(exc, "detail_extra", {}),
+            "timestamp": time.time()
+        }
+    )
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=422,
+        content={
+            "code": 42200,
+            "message": "参数校验失败",
+            "detail": exc.errors(),
+            "timestamp": time.time()
+        }
+    )
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    logger.error("Unhandled exception", error=str(exc), exc_info=True)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "code": 50000,
+            "message": "服务器内部错误",
+            "detail": "请联系管理员或查看服务端日志",
+            "timestamp": time.time()
+        }
+    )
+
+# 📌 注册路由
+app.include_router(health_router, prefix="/api")
+
+@app.get("/", tags=["Root"])
+async def root():
+    return {
+        "message": "AI Agent Platform API is running.",
+        "docs": "/docs",
+        "health": "/api/health"
+    }
