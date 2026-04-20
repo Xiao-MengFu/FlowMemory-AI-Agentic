@@ -1,7 +1,18 @@
+<!-- frontend/src/App.vue -->
 <script setup lang="ts">
-import HelloWorld from './components/HelloWorld.vue'
+import { NConfigProvider, darkTheme, zhCN, dateZhCN } from 'naive-ui'
+import ChatView from './views/ChatView.vue'
 </script>
 
 <template>
-  <HelloWorld />
+  <n-config-provider :locale="zhCN" :date-locale="dateZhCN" :theme="darkTheme">
+    <div class="app-root">
+      <ChatView />
+    </div>
+  </n-config-provider>
 </template>
+
+<style>
+html, body { margin: 0; padding: 0; background: #18181c; color: #fff; }
+.app-root { height: 100vh; width: 100vw; overflow: hidden; }
+</style>
