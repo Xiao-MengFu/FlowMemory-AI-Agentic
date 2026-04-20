@@ -18,6 +18,7 @@ from backend.api.endpoints.health import router as health_router
 from backend.api.endpoints.models import router as models_router
 from backend.api.endpoints.agents import router as agents_router
 from backend.api.endpoints.chat import router as chat_router
+from backend.api.endpoints.knowledge import router as knowledge_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -61,12 +62,26 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """统一处理参数校验错误，确保可序列化"""
+    # 安全序列化错误详情：过滤 bytes 类型
+    def safe_serialize(obj):
+        if isinstance(obj, bytes):
+            return obj.decode("utf-8", errors="replace")
+        elif isinstance(obj, dict):
+            return {k: safe_serialize(v) for k, v in obj.items()}
+        elif isinstance(obj, (list, tuple)):
+            return [safe_serialize(item) for item in obj]
+        elif hasattr(obj, "__dict__"):
+            return safe_serialize(obj.__dict__)
+        else:
+            return obj
+    
     return JSONResponse(
         status_code=422,
         content={
             "code": 42200,
             "message": "参数校验失败",
-            "detail": exc.errors(),
+            "detail": safe_serialize(exc.errors()),
             "timestamp": time.time()
         }
     )
@@ -89,6 +104,7 @@ app.include_router(health_router, prefix="/api", tags=["运维监控"])
 app.include_router(models_router, prefix="/api", tags=["模型配置中心"])
 app.include_router(agents_router, prefix="/api", tags=["智能体配置中心"])
 app.include_router(chat_router, prefix="/api", tags=["对话交互"])
+app.include_router(knowledge_router, prefix="/api", tags=["RAG 知识库"])
 
 @app.get("/", tags=["Root"])
 async def root():
