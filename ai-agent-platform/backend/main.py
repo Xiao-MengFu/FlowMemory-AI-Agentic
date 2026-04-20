@@ -17,6 +17,7 @@ from backend.core.database import init_db
 from backend.api.endpoints.health import router as health_router
 from backend.api.endpoints.models import router as models_router
 from backend.api.endpoints.agents import router as agents_router
+from backend.api.endpoints.chat import router as chat_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -87,6 +88,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.include_router(health_router, prefix="/api", tags=["运维监控"])
 app.include_router(models_router, prefix="/api", tags=["模型配置中心"])
 app.include_router(agents_router, prefix="/api", tags=["智能体配置中心"])
+app.include_router(chat_router, prefix="/api", tags=["对话交互"])
 
 @app.get("/", tags=["Root"])
 async def root():
