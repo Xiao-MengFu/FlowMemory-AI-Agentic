@@ -1,6 +1,6 @@
 # backend/models/pydantic_schemas.py
 from pydantic import BaseModel, Field, field_validator, ConfigDict
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Union
 # ✅ 统一枚举引用：移除本地重复定义，直接导入 SQLAlchemy 模型中的枚举
 from backend.models.schemas import ModelType
 
@@ -49,22 +49,20 @@ class ModelUpdate(BaseModel):
     is_default: Optional[bool] = None
 
 class ModelResponse(BaseModel):
-    """模型配置响应"""
+    """模型配置响应（通用单条/列表兼容）"""
     code: int = Field(20000, description="状态码")
     message: str = Field("success", description="消息")
-    data: Optional[Dict[str, Any]] = None
+    # ✅ 修复：data 支持 Dict 或 List，兼容单条详情和列表返回
+    data: Optional[Union[Dict[str, Any], List[Dict[str, Any]]]] = None
+    # ✅ 可选：添加 total 字段，列表接口可用
+    total: Optional[int] = Field(None, description="列表总数（仅列表接口使用）")
     timestamp: float = Field(default_factory=lambda: __import__("time").time())
 
     model_config = ConfigDict(json_schema_extra={
         "example": {
             "code": 20000,
             "message": "success",
-            "data": {
-                "id": 1,
-                "name": "qwen-vl-pro",
-                "type": "vlm",
-                "is_default": True
-            },
+            "data": {"id": 1, "name": "qwen-vl-pro"},  # 单条示例
             "timestamp": 1713528410.123
         }
     })
