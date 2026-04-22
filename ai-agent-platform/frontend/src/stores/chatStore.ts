@@ -193,6 +193,34 @@ export const useChatStore = defineStore('chat', () => {
     recycleBin.value = recycleBin.value.filter(item => item.deletedAt > cutoff)
   }
   
+  // 批量删除（支持级联：删除用户消息时同步删除紧随其后的助手回复）
+  function batchDelete(messageIds: string[]) {
+    const branch = branches.value.get(activeBranchId.value)
+    if (!branch) return
+    
+    const idsToDelete = new Set(messageIds)
+    
+    // 级联逻辑：如果删除的是用户消息，查找紧随其后的助手消息一并删除
+    for (let i = 0; i < branch.messages.length; i++) {
+      const msg = branch.messages[i]
+      if (idsToDelete.has(msg.id) && msg.role === 'user') {
+        // 查找下一条助手消息
+        if (i + 1 < branch.messages.length && branch.messages[i + 1].role === 'assistant') {
+          idsToDelete.add(branch.messages[i + 1].id)
+        }
+      }
+    }
+    
+    // 执行软删除
+    softDelete(Array.from(idsToDelete))
+  }
+
+  // 获取回收站中可恢复的消息（7 天内）
+  const recoverableItems = computed(() => {
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
+    return recycleBin.value.filter(item => item.deletedAt > cutoff)
+  })
+
   // ========== 大纲导航 ==========
   function computeOutlineNodes() {
     const msgs = messages.value

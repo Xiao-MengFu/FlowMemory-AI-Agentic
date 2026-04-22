@@ -1,14 +1,16 @@
 <!-- frontend/src/App.vue -->
 <script setup lang="ts">
-import { NConfigProvider, darkTheme, zhCN, dateZhCN } from 'naive-ui'
+import { NConfigProvider, NMessageProvider, darkTheme, zhCN, dateZhCN } from 'naive-ui'
 import ChatView from './views/ChatView.vue'
 </script>
 
 <template>
   <n-config-provider :locale="zhCN" :date-locale="dateZhCN" :theme="darkTheme">
-    <div class="app-root">
-      <ChatView />
-    </div>
+    <n-message-provider>
+      <div class="app-root">
+        <ChatView />
+      </div>
+    </n-message-provider>
   </n-config-provider>
 </template>
 
