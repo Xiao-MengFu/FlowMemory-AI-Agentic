@@ -1,18 +1,8 @@
 # backend/models/pydantic_schemas.py
 from pydantic import BaseModel, Field, field_validator, ConfigDict
 from typing import Optional, Dict, Any, List
-from enum import Enum
-
-class ModelType(str, Enum):
-    LLM = "llm"
-    VLM = "vlm"
-    MULTIMODAL = "multimodal"
-    TEXT_EMBED = "text_embed"
-    MULTIMODAL_EMBED = "multimodal_embed"
-    RERANK = "rerank"
-    TTS = "tts"
-    ASR = "asr"
-    OCR = "ocr"
+# ✅ 统一枚举引用：移除本地重复定义，直接导入 SQLAlchemy 模型中的枚举
+from backend.models.schemas import ModelType
 
 class ModelCreate(BaseModel):
     """创建模型配置请求"""
@@ -32,7 +22,6 @@ class ModelCreate(BaseModel):
     def validate_hyperparams(cls, v: Optional[Dict]) -> Dict:
         if v is None:
             return {"temperature": 0.7, "top_p": 0.9, "max_tokens": 2048}
-        # 确保温度在合理范围
         if "temperature" in v and not (0 <= v["temperature"] <= 2):
             raise ValueError("temperature must be between 0 and 2")
         return v
@@ -42,7 +31,7 @@ class ModelCreate(BaseModel):
             "name": "qwen-vl-pro",
             "type": "vlm",
             "base_url": "https://api.example.com/v1",
-            "api_key": "sk-xxx",
+            "api_key": "sk-xycewiwini1defwewowoo2okoko1",
             "model_name": "Qwen/Qwen2.5-VL-72B-Instruct",
             "hyperparams": {"temperature": 0.3, "max_tokens": 4096},
             "is_default": True
