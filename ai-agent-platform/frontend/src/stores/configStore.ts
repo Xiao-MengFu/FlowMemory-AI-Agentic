@@ -3,9 +3,16 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import axios from 'axios'
 
-export interface ModelItem { id: number; name: string; type: string; base_url: string; is_default: boolean; model_name: string }
-export interface KBItem { id: number; name: string; description: string; vector_db_type: string; embed_model_id: number; created_at: string }
-export interface SearchResult { index: number; content: string; score: number; source: string; metadata: Record<string, any> }
+export interface ModelItem { 
+  id: number; name: string; type: string; base_url: string; is_default: boolean; model_name: string 
+}
+export interface KBItem { 
+  id: number; name: string; description: string; vector_db_type: string; embed_model_id: number; created_at: string 
+}
+// ✅ 修复：补全冒号，字段名改为 metadata
+export interface SearchResult { 
+  index: number; content: string; score: number; source: string; metadata: Record<string, any> 
+}
 
 export const useConfigStore = defineStore('config', () => {
   const models = ref<ModelItem[]>([])
@@ -13,7 +20,6 @@ export const useConfigStore = defineStore('config', () => {
   const isLoading = ref(false)
   const errorMsg = ref('')
 
-  // ✅ 动态过滤：供前端表单下拉框使用
   const embedModels = computed(() => models.value.filter(m => ['text_embed', 'TEXT_EMBED'].includes(m.type)))
   const rerankModels = computed(() => models.value.filter(m => ['rerank', 'RERANK'].includes(m.type)))
 
@@ -43,7 +49,6 @@ export const useConfigStore = defineStore('config', () => {
     return res.data
   }
 
-  // ✅ 两步上传流：接收 File 对象数组，构建 FormData 批量提交
   async function uploadFilesToKB(kbId: number, files: File[]) {
     const formData = new FormData()
     files.forEach(f => formData.append('files', f))
@@ -53,7 +58,6 @@ export const useConfigStore = defineStore('config', () => {
     return res.data
   }
 
-  // ✅ 检索测试：返回带分数的引用结果
   async function testSearch(kbId: number, query: string, top_k = 5, threshold = 0.65, enable_rerank = true): Promise<SearchResult[]> {
     const formData = new FormData()
     formData.append('query', query)

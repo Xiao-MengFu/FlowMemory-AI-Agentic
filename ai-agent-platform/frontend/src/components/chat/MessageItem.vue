@@ -2,371 +2,152 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useChatStore } from '@/stores/chatStore'
-import { NButton, NPopover, NInput, NIcon } from 'naive-ui'
-import { 
-  CreateOutline, 
-  CopyOutline, 
-  TrashOutline, 
-  SaveOutline,
-  CloseOutline,
-  GitBranchOutline
-} from '@vicons/ionicons5'
+import { NButton, NInput, NIcon, NTooltip } from 'naive-ui'
+import { CreateOutline, CopyOutline, TrashOutline, SaveOutline, CloseOutline } from '@vicons/ionicons5'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
 
-// Props
-interface Props {
-  messageId: string
-  role: 'user' | 'assistant'
-  content: string
-  timestamp: number
-  files?: string[]
-}
-
+interface Props { messageId: string; role: 'user' | 'assistant'; content: string; timestamp: number; files?: string[] }
 const props = defineProps<Props>()
-
-// Store
 const chatStore = useChatStore()
 
-// State
 const isEditing = ref(false)
-const editContent = ref(props.content)
+const editContent = ref('')
 const showCopyToast = ref(false)
 
-// Markdown 渲染器
 const md = new MarkdownIt({
   html: true,
   linkify: true,
   highlight: (str: string, lang: string) => {
     if (lang && hljs.getLanguage(lang)) {
-      try {
-        return hljs.highlight(str, { language: lang }).value
-      } catch (e) {
-        console.error('Highlight error:', e)
-      }
+      try { return hljs.highlight(str, { language: lang }).value } catch (e) { /* ignore */ }
     }
     return md.utils.escapeHtml(str)
   }
 })
 
-// 计算属性
-const renderedContent = computed(() => {
-  return md.render(props.content)
+const renderedContent = computed(() => md.render(props.content))
+const formattedTime = computed(() => new Date(props.timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }))
+
+// 版本检查逻辑
+const hasMultipleVersions = computed(() => {
+  const branch = chatStore.activeBranch
+  if (!branch || props.role !== 'user') return false
+  const msgIndex = branch.messages.findIndex(m => m.id === props.messageId)
+  if (msgIndex === -1) return false
+  const siblings = Array.from(chatStore.branches.values())
+    .filter(b => b.divergeAtIndex === msgIndex || (b.divergeAtIndex === null && msgIndex === 0))
+    .filter(b => b.parentBranchId === branch.parentBranchId || b.id === branch.id)
+  return siblings.length > 1
 })
 
-const formattedTime = computed(() => {
-  return new Date(props.timestamp).toLocaleTimeString('zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+const versionInfo = computed(() => {
+  const branch = chatStore.activeBranch
+  if (!branch || props.role !== 'user') return null
+  const msgIndex = branch.messages.findIndex(m => m.id === props.messageId)
+  if (msgIndex === -1) return null
+  const siblings = Array.from(chatStore.branches.values())
+    .filter(b => b.divergeAtIndex === msgIndex || (b.divergeAtIndex === null && msgIndex === 0))
+    .filter(b => b.parentBranchId === branch.parentBranchId || b.id === branch.id)
+    .sort((a, b) => a.version - b.version)
+  const currentIndex = siblings.findIndex(b => b.id === branch.id)
+  return {
+    current: currentIndex + 1, total: siblings.length,
+    hasPrev: currentIndex > 0, hasNext: currentIndex < siblings.length - 1,
+    prevId: siblings[currentIndex - 1]?.id, nextId: siblings[currentIndex + 1]?.id
+  }
 })
 
-// 方法
-const handleEdit = () => {
-  editContent.value = props.content
-  isEditing.value = true
-}
-
+const handleEdit = () => { editContent.value = props.content; isEditing.value = true }
 const handleSave = () => {
   if (editContent.value.trim() && props.role === 'user') {
-    const success = chatStore.updateMessage(props.messageId, editContent.value.trim())
-    if (success) {
-      isEditing.value = false
-    }
+    chatStore.updateMessage(props.messageId, editContent.value.trim())
+    isEditing.value = false
   }
 }
-
-const handleCancel = () => {
-  isEditing.value = false
-  editContent.value = props.content
-}
-
+const handleCancel = () => { isEditing.value = false; editContent.value = props.content }
 const handleCopy = async () => {
   try {
     await navigator.clipboard.writeText(props.content)
     showCopyToast.value = true
-    setTimeout(() => {
-      showCopyToast.value = false
-    }, 2000)
-  } catch (err) {
-    console.error('Copy failed:', err)
-  }
+    setTimeout(() => showCopyToast.value = false, 2000)
+  } catch {}
 }
+const handleDelete = () => chatStore.softDelete([props.messageId])
 
-const handleCreateBranch = () => {
-  // 创建新分支，从当前消息开始
-  const branch = chatStore.activeBranch
-  if (branch) {
-    const messages = branch.messages.slice(
-      0,
-      branch.messages.findIndex(m => m.id === props.messageId) + 1
-    )
-    chatStore.createBranch(branch.id, messages)
-  }
-}
-
-const handleDelete = () => {
-  chatStore.softDelete([props.messageId])
+const switchVersion = (direction: -1 | 1) => {
+  const info = versionInfo.value
+  if (!info) return
+  if (direction === -1 && info.hasPrev && info.prevId) chatStore.switchBranch(info.prevId)
+  else if (direction === 1 && info.hasNext && info.nextId) chatStore.switchBranch(info.nextId)
 }
 </script>
 
 <template>
-  <div 
-    :id="`msg-${messageId}`"
-    class="message-item"
-    :class="[role, { editing: isEditing }]"
-  >
-    <!-- 消息头像 -->
-    <div class="message-avatar">
-      <div class="avatar-placeholder" :class="role">
-        {{ role === 'user' ? '👤' : '🤖' }}
-      </div>
-    </div>
-
-    <!-- 消息内容区域 -->
-    <div class="message-content">
-      <!-- 编辑模式 -->
+  <div class="message-item" :id="`msg-${messageId}`">
+    <div class="avatar" :class="role">{{ role === 'user' ? '👤' : '🤖' }}</div>
+    <div class="content">
       <template v-if="isEditing && role === 'user'">
-        <div class="edit-mode">
-          <n-input
-            v-model:value="editContent"
-            type="textarea"
-            :rows="3"
-            placeholder="编辑你的问题..."
-            @keydown.meta.enter="handleSave"
-          />
+        <div class="edit-box">
+          <n-input v-model:value="editContent" type="textarea" :rows="3" placeholder="修改提示词后将重新推理..." />
           <div class="edit-actions">
-            <n-button size="small" type="primary" @click="handleSave">
-              <template #icon>
-                <n-icon><SaveOutline /></n-icon>
-              </template>
-              保存
-            </n-button>
-            <n-button size="small" @click="handleCancel">
-              <template #icon>
-                <n-icon><CloseOutline /></n-icon>
-              </template>
-              取消
-            </n-button>
+            <n-button size="small" type="primary" @click="handleSave"><template #icon><n-icon><SaveOutline /></n-icon></template> 保存</n-button>
+            <n-button size="small" text @click="handleCancel">取消</n-button>
           </div>
         </div>
       </template>
-
-      <!-- 显示模式 -->
       <template v-else>
-        <!-- 用户消息 -->
-        <div v-if="role === 'user'" class="user-message">
-          <div class="message-text">{{ content }}</div>
-          <!-- 文件附件 -->
-          <div v-if="files && files.length > 0" class="message-files">
-            <div v-for="(file, idx) in files" :key="idx" class="file-tag">
-              📎 {{ file }}
-            </div>
-          </div>
+        <div class="bubble" :class="role">{{ content }}</div>
+        <div class="meta">{{ formattedTime }}</div>
+
+        <!-- ✅ 恢复：悬浮工具栏（编辑/复制/删除） -->
+        <div v-if="role === 'user' && !isEditing" class="toolbar">
+          <n-tooltip trigger="hover"><template #trigger>
+            <n-button text size="tiny" @click="handleEdit"><template #icon><n-icon><CreateOutline /></n-icon></template></n-button>
+          </template>编辑</n-tooltip>
+          
+          <n-tooltip trigger="hover"><template #trigger>
+            <n-button text size="tiny" @click="handleCopy"><template #icon><n-icon><CopyOutline /></n-icon></template></n-button>
+          </template>{{ showCopyToast ? '已复制' : '复制' }}</n-tooltip>
+
+          <n-button text size="tiny" type="error" @click="handleDelete"><template #icon><n-icon><TrashOutline /></n-icon></template></n-button>
         </div>
 
-        <!-- 助手消息（Markdown 渲染） -->
-        <div v-else class="assistant-message">
-          <div class="markdown-body" v-html="renderedContent"></div>
+        <!-- ✅ 恢复：版本切换器 < n/m > -->
+        <div v-if="hasMultipleVersions && versionInfo" class="version-switcher">
+          <n-button size="small" text @click="switchVersion(-1)" :disabled="!versionInfo.hasPrev">◀</n-button>
+          <span>{{ versionInfo.current }}/{{ versionInfo.total }}</span>
+          <n-button size="small" text @click="switchVersion(1)" :disabled="!versionInfo.hasNext">▶</n-button>
         </div>
-
-        <!-- 时间戳 -->
-        <div class="message-time">{{ formattedTime }}</div>
       </template>
-
-      <!-- 悬浮工具栏（仅用户消息） -->
-      <div v-if="role === 'user' && !isEditing" class="message-toolbar">
-        <n-button text size="small" @click="handleEdit" title="编辑">
-          <template #icon>
-            <n-icon><CreateOutline /></n-icon>
-          </template>
-        </n-button>
-        
-        <n-popover trigger="hover">
-          <template #trigger>
-            <n-button text size="small" @click="handleCopy" title="复制">
-              <template #icon>
-                <n-icon><CopyOutline /></n-icon>
-              </template>
-            </n-button>
-          </template>
-          <span v-if="showCopyToast">已复制！</span>
-          <span v-else>复制内容</span>
-        </n-popover>
-
-        <n-button text size="small" @click="handleCreateBranch" title="创建分支">
-          <template #icon>
-            <n-icon><GitBranchOutline /></n-icon>
-          </template>
-        </n-button>
-
-        <n-button text size="small" @click="handleDelete" title="删除" type="error">
-          <template #icon>
-            <n-icon><TrashOutline /></n-icon>
-          </template>
-        </n-button>
-      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.message-item {
-  display: flex;
-  gap: 12px;
-  padding: 16px;
-  margin-bottom: 8px;
-  border-radius: 8px;
-  transition: background-color 0.2s;
-  position: relative;
-}
+.message-item { display: flex; gap: 12px; padding: 12px 0; position: relative; }
+.avatar { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0; }
+.avatar.user { background: #2c3e50; color: #aaa; }
+.avatar.assistant { background: #1677ff; color: #fff; }
+.content { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.bubble { padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+.bubble.user { background: #2a2a2d; color: #e0e0e0; border-top-left-radius: 4px; }
+.bubble.assistant { background: #1e1e22; color: #ccc; border-top-right-radius: 4px; border: 1px solid #333; }
+.meta { font-size: 11px; color: #666; padding-left: 4px; }
 
-.message-item:hover {
-  background-color: #f9f9f9;
-}
+/* 深色编辑框 */
+.edit-box { background: #222226; padding: 10px; border-radius: 8px; border: 1px solid #444; }
+.edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.edit-box :deep(.n-input-wrapper) { background: #1a1a1e !important; color: #e0e0e0 !important; border-color: #444 !important; }
 
-/* 高亮动画 */
-.message-item.highlight {
-  background-color: #e6f4ff;
-  animation: highlight-pulse 2s ease-in-out;
-}
+/* 工具栏 */
+.toolbar { position: absolute; top: 4px; right: 0; opacity: 0; transition: opacity 0.2s; }
+.message-item:hover .toolbar { opacity: 1; }
 
-@keyframes highlight-pulse {
-  0%, 100% { background-color: #e6f4ff; }
-  50% { background-color: #bae0ff; }
-}
-
-.message-avatar {
-  flex-shrink: 0;
-}
-
-.avatar-placeholder {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 18px;
-  background-color: #e0e0e0;
-}
-
-.avatar-placeholder.assistant {
-  background-color: #1677ff;
-  color: white;
-}
-
-.message-content {
-  flex: 1;
-  min-width: 0;
-  position: relative;
-}
-
-/* 编辑模式 */
-.edit-mode {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.edit-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-}
-
-/* 用户消息 */
-.user-message {
-  background-color: #f0f2f5;
-  padding: 12px 16px;
-  border-radius: 12px;
-  border-top-left-radius: 4px;
-}
-
-.message-text {
-  white-space: pre-wrap;
-  word-break: break-word;
-  line-height: 1.6;
-}
-
-.message-files {
-  margin-top: 8px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.file-tag {
-  background-color: #e6f4ff;
-  color: #1677ff;
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-}
-
-/* 助手消息 */
-.assistant-message {
-  padding: 12px 16px;
-  border-radius: 12px;
-  border-top-right-radius: 4px;
-}
-
-.markdown-body {
-  font-size: 14px;
-  line-height: 1.6;
-}
-
-.markdown-body :deep(pre) {
-  background-color: #f6f8fa;
-  padding: 12px;
-  border-radius: 6px;
-  overflow-x: auto;
-}
-
-.markdown-body :deep(code) {
-  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
-  font-size: 13px;
-}
-
-.markdown-body :deep(p) {
-  margin: 8px 0;
-}
-
-/* 时间戳 */
-.message-time {
-  font-size: 12px;
-  color: #999;
-  margin-top: 4px;
-}
-
-/* 悬浮工具栏 */
-.message-toolbar {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  display: flex;
-  gap: 4px;
-  opacity: 0;
-  transition: opacity 0.2s;
-  background-color: rgba(255, 255, 255, 0.9);
-  padding: 4px;
-  border-radius: 6px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-}
-
-.message-item:hover .message-toolbar {
-  opacity: 1;
-}
-
-.message-toolbar .n-button {
-  color: #666;
-}
-
-.message-toolbar .n-button:hover {
-  color: #1677ff;
-}
-
-.message-toolbar .n-button[type="error"]:hover {
-  color: #ff4d4f;
-}
+/* 版本切换器 */
+.version-switcher { display: inline-flex; align-items: center; gap: 6px; background: #2a2a2d; border: 1px dashed #444; padding: 4px 10px; border-radius: 20px; margin-top: 6px; width: fit-content; }
+.version-switcher .n-button { background: none; border: none; color: #888; cursor: pointer; padding: 2px 6px; font-size: 14px; }
+.version-switcher .n-button:hover:not(:disabled) { color: #4facfe; }
+.version-switcher .n-button:disabled { color: #444; cursor: not-allowed; }
+.version-switcher span { font-size: 12px; color: #4facfe; font-weight: bold; }
 </style>
