@@ -47,15 +47,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 🔹 统一异常处理 (对应计划书 11.2 错误码规范)
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
+    # 兼容 FastAPI 原生 dict detail 传递
+    detail_payload = exc.detail if isinstance(exc.detail, dict) else {}
     return JSONResponse(
         status_code=exc.status_code,
         content={
             "code": exc.status_code,
-            "message": exc.detail,
-            "detail": getattr(exc, "detail_extra", {}),
+            "message": exc.detail if isinstance(exc.detail, str) else detail_payload.get("suggestion", "请求失败"),
+            "detail": detail_payload,
             "timestamp": time.time()
         }
     )

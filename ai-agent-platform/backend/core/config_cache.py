@@ -1,10 +1,9 @@
 # backend/core/config_cache.py
 import asyncio
 from typing import Dict, Optional, List
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from backend.models.schemas import ModelConfig, ModelType
-from backend.core.database import engine
+from backend.core.database import AsyncSessionLocal
 from backend.core.logger import logger
 
 class ConfigCache:
@@ -14,7 +13,7 @@ class ConfigCache:
     """
     _instance: Optional["ConfigCache"] = None
     _lock: asyncio.Lock = asyncio.Lock()
-    
+
     def __new__(cls):
         if cls._instance is None:
             cls._instance = super().__new__(cls)
@@ -27,13 +26,12 @@ class ConfigCache:
         if model_id in self._cache:
             logger.debug("Cache hit", model_id=model_id)
             return self._cache[model_id].copy()
-        
+
         async with self._lock:
-            # 双重检查锁
             if model_id in self._cache:
                 return self._cache[model_id].copy()
-            
-            async with AsyncSession(engine) as session:
+
+            async with AsyncSessionLocal() as session:
                 result = await session.execute(
                     select(ModelConfig).where(ModelConfig.id == model_id)
                 )
@@ -59,12 +57,12 @@ class ConfigCache:
         """根据名称获取模型配置"""
         if name in self._cache_by_name:
             return self._cache_by_name[name].copy()
-        
+
         async with self._lock:
             if name in self._cache_by_name:
                 return self._cache_by_name[name].copy()
-            
-            async with AsyncSession(engine) as session:
+
+            async with AsyncSessionLocal() as session:
                 result = await session.execute(
                     select(ModelConfig).where(ModelConfig.name == name)
                 )
@@ -87,7 +85,7 @@ class ConfigCache:
 
     async def list_models(self, model_type: Optional[ModelType] = None) -> List[Dict]:
         """列出模型（支持按类型过滤）"""
-        async with AsyncSession(engine) as session:
+        async with AsyncSessionLocal() as session:
             query = select(ModelConfig)
             if model_type:
                 query = query.where(ModelConfig.type == model_type)
@@ -123,4 +121,4 @@ class ConfigCache:
     async def refresh(self, model_id: int):
         """强制从数据库刷新单个模型缓存"""
         await self.invalidate(model_id)
-        await self.get_model_by_id(model_id)
+        return await self.get_model_by_id(model_id)

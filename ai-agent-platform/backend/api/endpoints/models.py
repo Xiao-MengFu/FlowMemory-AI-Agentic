@@ -1,5 +1,4 @@
 # backend/api/endpoints/models.py
-import time
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,7 +36,7 @@ async def get_model(
     cache = ConfigCache()
     model = await cache.get_model_by_id(model_id)
     if not model:
-        raise HTTPException(status_code=404, detail_extra={"field": "model_id", "suggestion": "请检查模型 ID 是否存在"})
+        raise HTTPException(status_code=404, detail={"field": "model_id", "suggestion": "请检查模型 ID 是否存在"})
     return ModelResponse(data=model)
 
 @router.post("", response_model=ModelResponse, status_code=201, summary="新增模型配置")
@@ -50,8 +49,8 @@ async def create_model(
         # 检查名称唯一性
         result = await db.execute(select(ModelConfig).where(ModelConfig.name == model_in.name))
         if result.scalar_one_or_none():
-            raise HTTPException(status_code=400, detail_extra={"field": "name", "suggestion": "模型名称已存在"})
-        
+            raise HTTPException(status_code=400, detail={"field": "name", "suggestion": "模型名称已存在"})
+
         # 如果设为 default，先取消其他同类型的 default
         if model_in.is_default:
             await db.execute(
@@ -59,8 +58,7 @@ async def create_model(
                 .where(ModelConfig.type == model_in.type, ModelConfig.is_default == True)
                 .values(is_default=False)
             )
-        
-        # 创建新记录
+
         db_model = ModelConfig(
             name=model_in.name,
             type=model_in.type,
@@ -73,11 +71,11 @@ async def create_model(
         db.add(db_model)
         await db.commit()
         await db.refresh(db_model)
-        
+
         # 🔄 热更新：刷新缓存
         cache = ConfigCache()
         await cache.refresh(db_model.id)
-        
+         
         logger.info("Model created", model_id=db_model.id, name=db_model.name)
         return ModelResponse(
             code=20001,
@@ -99,35 +97,32 @@ async def update_model(
 ):
     """更新模型配置，触发缓存失效实现热更新"""
     try:
-        # 检查模型是否存在
         result = await db.execute(select(ModelConfig).where(ModelConfig.id == model_id))
         db_model = result.scalar_one_or_none()
         if not db_model:
-            raise HTTPException(status_code=404, detail_extra={"field": "model_id", "suggestion": "模型不存在"})
-        
-        # 更新字段（只更新提供的字段）
+            raise HTTPException(status_code=404, detail={"field": "model_id", "suggestion": "模型不存在"})
+
         update_data = model_in.model_dump(exclude_unset=True)
         if not update_data:
             return ModelResponse(code=20000, message="无变更", data={"id": model_id})
-        
-        # 如果更新 is_default，处理同类型互斥
+
         if "is_default" in update_data and update_data["is_default"]:
             await db.execute(
                 update(ModelConfig)
                 .where(ModelConfig.type == db_model.type, ModelConfig.id != model_id, ModelConfig.is_default == True)
                 .values(is_default=False)
             )
-        
+
         for key, value in update_data.items():
             setattr(db_model, key, value)
-        
+
         await db.commit()
         await db.refresh(db_model)
-        
+
         # 🔥 热更新核心：失效缓存，下次请求自动加载新配置
         cache = ConfigCache()
         await cache.invalidate(model_id)
-        
+
         logger.info("Model updated (hot-reloaded)", model_id=model_id, name=db_model.name)
         return ModelResponse(
             code=20001,
@@ -151,16 +146,15 @@ async def delete_model(
         result = await db.execute(select(ModelConfig).where(ModelConfig.id == model_id))
         db_model = result.scalar_one_or_none()
         if not db_model:
-            raise HTTPException(status_code=404, detail_extra={"field": "model_id", "suggestion": "模型不存在"})
-        
+            raise HTTPException(status_code=404, detail={"field": "model_id", "suggestion": "模型不存在"})
+
         model_name = db_model.name
         await db.delete(db_model)
         await db.commit()
-        
-        # 失效缓存
+
         cache = ConfigCache()
         await cache.invalidate(model_id)
-        
+
         logger.info("Model deleted", model_id=model_id, name=model_name)
         return ModelResponse(code=20001, message="配置已删除", data={"id": model_id, "name": model_name})
     except HTTPException:
