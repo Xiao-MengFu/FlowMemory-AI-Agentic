@@ -1,23 +1,24 @@
 # backend/services/rag_service.py
 import os
 import uuid
-import asyncio
 from typing import List, Dict, Any, Optional
 from langchain_chroma import Chroma
 from langchain_core.documents import Document as LCDocument
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from sqlalchemy import select
 from backend.core.logger import logger
 from backend.core.config_cache import ConfigCache
+from backend.core.database import AsyncSessionLocal
 from backend.services.rag.siliconflow_embedding import SiliconFlowEmbeddings
 from backend.services.rag.siliconflow_reranker import SiliconFlowReranker
-from backend.services.rag.chroma_adapter import ChromaAdapter  # 自定义适配器（若需支持 Chroma）
 from backend.models.schemas import KnowledgeBase as KBModel
 
 class RAGService:
     """
     RAG 服务封装层（LangChain + 硅基流动适配）
-    基于 LangChain Chroma + 自定义向量存储接口
+    基于 LangChain Chroma，支持动态配置加载与分段策略
     """
-    _instances: Dict[str, Chroma] = {}
+    _instances: Dict[str, Any] = {}
 
     @classmethod
     async def create_knowledge_base(
@@ -33,17 +34,15 @@ class RAGService:
         top_k: int = 5,
         threshold: float = 0.65
     ) -> str:
-        """创建知识库（返回 kb_id）"""
         kb_id = str(uuid.uuid4())
         persist_path = persist_path or f"./data/vector_store/{kb_id}"
         os.makedirs(persist_path, exist_ok=True)
         
-        # 加载嵌入模型配置
+        # ✅ 动态加载 Embedding 配置（移除硬编码）
         embed_cfg = await ConfigCache().get_model_by_id(embed_model_id) if embed_model_id else None
         if not embed_cfg:
             raise ValueError(f"Embedding model config not found: {embed_model_id}")
         
-        # 初始化硅基流动嵌入适配器
         embedding = SiliconFlowEmbeddings(
             model_name=embed_cfg["model_name"],
             api_key=embed_cfg["api_key"],
@@ -51,7 +50,6 @@ class RAGService:
             embedding_dim=1024
         )
         
-        # 创建向量存储
         if vector_db_type == "chroma":
             vector_store = Chroma(
                 collection_name=kb_id,
@@ -59,7 +57,6 @@ class RAGService:
                 embedding_function=embedding
             )
         elif vector_db_type == "qdrant":
-            # 预留 Qdrant 支持（需安装 langchain-qdrant）
             from langchain_qdrant import Qdrant
             from qdrant_client import QdrantClient
             client = QdrantClient(path=persist_path)
@@ -71,14 +68,12 @@ class RAGService:
         else:
             raise ValueError(f"Unsupported vector_db_type: {vector_db_type}")
         
-        # 缓存实例
         cls._instances[kb_id] = vector_store
         logger.info("KnowledgeBase created", kb_id=kb_id, name=name, db_type=vector_db_type)
         return kb_id
 
     @classmethod
-    async def load_knowledge_base(cls, kb_id: str) -> Optional[Chroma]:
-        """加载已有知识库"""
+    async def load_knowledge_base(cls, kb_id: str) -> Optional[Any]:
         if kb_id in cls._instances:
             return cls._instances[kb_id]
         
@@ -87,9 +82,25 @@ class RAGService:
             logger.error("KB persist path not found", kb_id=kb_id)
             return None
         
-        # 重新初始化嵌入 + 存储
-        embed_cfg = {"model_name": "BAAI/bge-m3", "api_key": "", "base_url": "https://api.siliconflow.cn/v1"}
-        embedding = SiliconFlowEmbeddings(**embed_cfg)
+        # ✅ 修复：从数据库动态获取 embed_model_id，再查缓存
+        async with AsyncSessionLocal() as session:
+            result = await session.execute(select(KBModel).where(KBModel.id == int(kb_id)))
+            kb_cfg = result.scalar_one_or_none()
+            if not kb_cfg or not kb_cfg.embed_model_id:
+                logger.error("KB embed_model_id missing", kb_id=kb_id)
+                return None
+            
+            embed_cfg = await ConfigCache().get_model_by_id(kb_cfg.embed_model_id)
+        
+        if not embed_cfg:
+            return None
+
+        embedding = SiliconFlowEmbeddings(
+            model_name=embed_cfg["model_name"],
+            api_key=embed_cfg["api_key"],
+            base_url=embed_cfg["base_url"],
+            embedding_dim=1024
+        )
         
         vector_store = Chroma(
             collection_name=kb_id,
@@ -105,31 +116,36 @@ class RAGService:
         cls,
         kb_id: str,
         file_paths: List[str],
+        chunk_size: int = 800,
+        chunk_overlap: int = 150,
         metadata_list: Optional[List[Dict]] = None
     ) -> bool:
-        """添加文档到知识库"""
         vector_store = await cls.load_knowledge_base(kb_id)
         if not vector_store:
             return False
         
-        from langchain_text_splitters import RecursiveCharacterTextSplitter
-        splitter = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=150)
+        # ✅ 修复：使用传入的分段策略参数，而非硬编码
+        splitter = RecursiveCharacterTextSplitter(
+            chunk_size=chunk_size, 
+            chunk_overlap=chunk_overlap
+        )
         
         langchain_docs = []
         for file_path in file_paths:
             try:
                 content = cls._read_file(file_path)
+                if not content.strip(): continue
                 chunks = splitter.split_text(content)
                 for i, chunk in enumerate(chunks):
-                    doc = LCDocument(
+                    langchain_docs.append(LCDocument(
                         page_content=chunk,
                         metadata={
                             "source": os.path.basename(file_path),
                             "chunk_index": i,
-                            "kb_id": kb_id
+                            "kb_id": kb_id,
+                            **(metadata_list[0] if metadata_list else {})
                         }
-                    )
-                    langchain_docs.append(doc)
+                    ))
             except Exception as e:
                 logger.error("Read file failed", file=file_path, error=str(e))
         
@@ -145,7 +161,6 @@ class RAGService:
 
     @classmethod
     def _read_file(cls, file_path: str) -> str:
-        """读取文件内容（支持 txt/md/pdf）"""
         ext = os.path.splitext(file_path)[1].lower()
         if ext in [".txt", ".md"]:
             with open(file_path, "r", encoding="utf-8") as f:
@@ -172,36 +187,32 @@ class RAGService:
         rerank_model_id: int = None,
         enable_rerank: bool = True
     ) -> List[Dict[str, Any]]:
-        """检索 + (可选) 重排"""
         vector_store = await cls.load_knowledge_base(kb_id)
         if not vector_store:
             return []
         
-        # 1. 向量检索（获取 top_k*2 用于重排）
+        # ✅ 修复：移除断字，正确调用 similarity_search_with_relevance_scores
         raw_docs = vector_store.similarity_search_with_relevance_scores(query, k=top_k * 2)
         if not raw_docs:
             return []
         
-        # 2. 过滤阈值 + 转换格式
         filtered = [
             {"doc": doc, "score": score}
             for doc, score in raw_docs
             if 0 <= score <= 1 and score >= threshold
         ]
         
-        # 3. 重排（如果启用）
         if enable_rerank and rerank_model_id:
             rerank_cfg = await ConfigCache().get_model_by_id(rerank_model_id)
-            if rerank_cfg:
+            if rerank_cfg: 
                 reranker = SiliconFlowReranker(
                     model_name=rerank_cfg["model_name"],
                     api_key=rerank_cfg["api_key"],
                     base_url=rerank_cfg["base_url"]
                 )
-                # 转换为 langchain Document 列表
                 lc_docs = [f["doc"] for f in filtered]
                 reranked = reranker.rerank(query, lc_docs)
-                results = [
+                return [
                     {
                         "content": doc.page_content,
                         "metadata": doc.metadata,
@@ -210,11 +221,8 @@ class RAGService:
                     }
                     for doc in reranked[:top_k]
                 ]
-                logger.debug("Rerank applied", kb_id=kb_id, results=len(results))
-                return results
         
-        # 4. 无重排：直接返回 top_k
-        results = [
+        return [
             {
                 "content": f["doc"].page_content,
                 "metadata": f["doc"].metadata,
@@ -223,11 +231,8 @@ class RAGService:
             }
             for f in filtered[:top_k]
         ]
-        logger.debug("Search completed", kb_id=kb_id, results=len(results))
-        return results
 
     @classmethod
     def invalidate_cache(cls, kb_id: str):
-        """失效知识库缓存"""
         cls._instances.pop(kb_id, None)
         logger.info("KB cache invalidated", kb_id=kb_id)

@@ -10,7 +10,6 @@ from sqlalchemy import select
 from backend.api.deps import get_db
 from backend.core.logger import logger
 from backend.models.schemas import KnowledgeBase as KBModel
-# from backend.models.pydantic_schemas import ModelResponse
 from backend.models.pydantic_schemas import ModelResponse, ModelListResponse
 from backend.services.rag_service import RAGService
 
@@ -32,14 +31,12 @@ async def create_knowledge_base(
     kb_in: KBCreate,
     db: AsyncSession = Depends(get_db)
 ):
-    """创建新的知识库配置"""
     try:
-        # 检查名称唯一性
         result = await db.execute(select(KBModel).where(KBModel.name == kb_in.name))
         if result.scalar_one_or_none():
-            raise HTTPException(status_code=400, detail_extra={"field": "name", "suggestion": "知识库名称已存在"})
+            # ✅ 修复：统一使用 detail 字典
+            raise HTTPException(status_code=400, detail={"field": "name", "suggestion": "知识库名称已存在"})
         
-        # 创建向量存储（异步）
         kb_id = await RAGService.create_knowledge_base(
             name=kb_in.name,
             description=kb_in.description,
@@ -52,19 +49,18 @@ async def create_knowledge_base(
             threshold=kb_in.threshold
         )
         
-        # 保存元数据到数据库
         db_kb = KBModel(
             name=kb_in.name,
             description=kb_in.description,
             vector_db_type=kb_in.vector_db_type,
             embed_model_id=kb_in.embed_model_id,
             rerank_model_id=kb_in.rerank_model_id,
-            chunk_strategy="fixed",  # 预留扩展
+            chunk_strategy="fixed",
             chunk_size=kb_in.chunk_size,
             overlap=kb_in.chunk_overlap,
             top_k=kb_in.top_k,
             threshold=kb_in.threshold,
-            vectorize_flow="precompute",  # 预留扩展
+            vectorize_flow="precompute",
             persist_path=f"./data/vector_store/{kb_id}"
         )
         db.add(db_kb)
@@ -84,13 +80,12 @@ async def create_knowledge_base(
         logger.error("Create KB failed", error=str(e))
         raise HTTPException(status_code=500, detail="创建知识库失败")
 
-@router.get("", response_model=ModelResponse, summary="获取知识库列表")
+@router.get("", response_model=ModelListResponse, summary="获取知识库列表")
 async def list_knowledge_bases(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db)
 ):
-    """分页获取知识库列表"""
     try:
         offset = (page - 1) * page_size
         result = await db.execute(
@@ -102,15 +97,14 @@ async def list_knowledge_bases(
         kbs = result.scalars().all()
         count_result = await db.execute(select(func.count(KBModel.id)))
         total = count_result.scalar()
-        
-        return ModelResponse(
+        return ModelListResponse(
             data=[
                 {
                     "id": kb.id,
                     "name": kb.name,
                     "description": kb.description,
                     "vector_db_type": kb.vector_db_type,
-                    "doc_count": 0,  # 预留：实际需统计向量库文档数
+                    "doc_count": 0,
                     "created_at": kb.created_at.isoformat() if kb.created_at else None
                 }
                 for kb in kbs
@@ -127,45 +121,38 @@ async def upload_documents(
     files: List[UploadFile] = File(...),
     db: AsyncSession = Depends(get_db)
 ):
-    """上传并处理文档（同步处理，大文件建议异步）"""
     try:
-        # 获取知识库配置
         result = await db.execute(select(KBModel).where(KBModel.id == kb_id))
         kb_cfg = result.scalar_one_or_none()
         if not kb_cfg:
-            raise HTTPException(status_code=404, detail_extra={"field": "kb_id", "suggestion": "知识库不存在"})
+            raise HTTPException(status_code=404, detail={"field": "kb_id", "suggestion": "知识库不存在"})
         
-        # 保存上传文件到临时目录
         temp_dir = f"./data/uploads/{kb_id}_{int(time.time())}"
         os.makedirs(temp_dir, exist_ok=True)
         file_paths = []
         for file in files:
             file_path = os.path.join(temp_dir, file.filename)
             with open(file_path, "wb") as f:
-                content = await file.read()
-                f.write(content)
+                f.write(await file.read())
             file_paths.append(file_path)
         
-        # 添加到 RAG 服务
+        # ✅ 修复：传入 KB 配置的分段策略
         success = await RAGService.add_documents(
-            kb_id=str(kb_cfg.id),  # 使用 UUID kb_id
+            kb_id=str(kb_cfg.id),
             file_paths=file_paths,
+            chunk_size=kb_cfg.chunk_size,
+            chunk_overlap=kb_cfg.overlap,
             metadata_list=[{"source": f.filename, "upload_time": time.time()} for f in files]
         )
         
         if not success:
             raise HTTPException(status_code=400, detail="文档处理失败，请检查文件格式")
         
-        # 清理临时文件
         import shutil
         shutil.rmtree(temp_dir, ignore_errors=True)
         
         logger.info("Documents uploaded", kb_id=kb_id, count=len(files))
-        return ModelResponse(
-            code=20001,
-            message=f"成功添加 {len(files)} 个文档",
-            data={"kb_id": kb_id, "uploaded": len(files)}
-        )
+        return ModelResponse(code=20001, message=f"成功添加 {len(files)} 个文档", data={"kb_id": kb_id, "uploaded": len(files)})
     except HTTPException:
         raise
     except Exception as e:
@@ -181,15 +168,12 @@ async def search_knowledge_base(
     enable_rerank: bool = Form(True),
     db: AsyncSession = Depends(get_db)
 ):
-    """检索知识库并返回带引用的结果"""
     try:
-        # 获取知识库配置
         result = await db.execute(select(KBModel).where(KBModel.id == kb_id))
         kb_cfg = result.scalar_one_or_none()
         if not kb_cfg:
-            raise HTTPException(status_code=404, detail_extra={"field": "kb_id", "suggestion": "知识库不存在"})
+            raise HTTPException(status_code=404, detail={"field": "kb_id", "suggestion": "知识库不存在"})
         
-        # 执行检索
         results = await RAGService.search(
             kb_id=str(kb_cfg.id),
             query=query,
@@ -199,7 +183,6 @@ async def search_knowledge_base(
             enable_rerank=enable_rerank
         )
         
-        # 构建带引用标记的响应
         cited_results = []
         for i, item in enumerate(results, 1):
             cited_results.append({
@@ -229,33 +212,24 @@ async def delete_knowledge_base(
     kb_id: int,
     db: AsyncSession = Depends(get_db)
 ):
-    """删除知识库（向量存储 + 数据库记录）"""
     try:
         result = await db.execute(select(KBModel).where(KBModel.id == kb_id))
         kb_cfg = result.scalar_one_or_none()
         if not kb_cfg:
-            raise HTTPException(status_code=404, detail_extra={"field": "kb_id", "suggestion": "知识库不存在"})
+            raise HTTPException(status_code=404, detail={"field": "kb_id", "suggestion": "知识库不存在"})
         
-        # 删除向量存储目录
         persist_path = kb_cfg.persist_path
         if persist_path and os.path.exists(persist_path):
             import shutil
             shutil.rmtree(persist_path, ignore_errors=True)
             logger.info("Vector store deleted", path=persist_path)
         
-        # 失效缓存
         RAGService.invalidate_cache(str(kb_cfg.id))
-        
-        # 删除数据库记录
         await db.delete(kb_cfg)
         await db.commit()
         
         logger.info("KnowledgeBase deleted", kb_id=kb_id, name=kb_cfg.name)
-        return ModelResponse(
-            code=20001,
-            message="知识库已删除",
-            data={"id": kb_id, "name": kb_cfg.name}
-        )
+        return ModelResponse(code=20001, message="知识库已删除", data={"id": kb_id, "name": kb_cfg.name})
     except HTTPException:
         raise
     except Exception as e:

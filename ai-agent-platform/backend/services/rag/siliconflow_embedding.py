@@ -1,7 +1,7 @@
 # backend/services/rag/siliconflow_embedding.py
+import requests
 from typing import List, Optional
 from langchain_core.embeddings import Embeddings
-import requests
 from backend.core.logger import logger
 
 class SiliconFlowEmbeddings(Embeddings):
@@ -22,6 +22,7 @@ class SiliconFlowEmbeddings(Embeddings):
         self.api_url = f"{base_url.rstrip('/')}/embeddings"
         self.embedding_dim = embedding_dim
         self.timeout = timeout
+        # ✅ 修复：移除键名与值内部的多余空格
         self.headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json"
@@ -49,22 +50,12 @@ class SiliconFlowEmbeddings(Embeddings):
             response.raise_for_status()
             result = response.json()
             
-            # 解析返回的 embeddings
             embeddings = [item["embedding"] for item in result.get("data", [])]
-            
-            # 维度校验（降级处理）
             if embeddings and len(embeddings[0]) != self.embedding_dim:
-                logger.warning(
-                    "Embedding dimension mismatch",
-                    expected=self.embedding_dim,
-                    actual=len(embeddings[0])
-                )
-            
+                logger.warning("Embedding dimension mismatch", expected=self.embedding_dim, actual=len(embeddings[0]))
             return embeddings
-            
         except Exception as e:
             logger.error("Embed documents failed", count=len(texts), error=str(e))
-            # 降级：返回零向量
             return [[0.0] * self.embedding_dim for _ in texts]
 
     def embed_query(self, text: str) -> List[float]:
