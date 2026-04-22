@@ -1,7 +1,7 @@
 <!-- frontend/src/views/KnowledgeView.vue -->
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { NSelect, NButton, NUpload, NCard, NSpace, NInput, NSlider, NSwitch, NTag, NProgress, NDivider, useMessage, type UploadFileInfo } from 'naive-ui'
+import { NSelect, NButton, NUpload, NCard, NSpace, NInput, NSlider, NSwitch, NTag, useMessage, type UploadFileInfo } from 'naive-ui'
 import { useConfigStore, type SearchResult } from '@/stores/configStore'
 
 const message = useMessage()
@@ -85,17 +85,35 @@ const handleSearch = async () => {
 
     <!-- 2. 检索测试区 -->
     <n-card title="🔍 检索测试" size="small" style="margin-top: 16px">
-      <n-space vertical>
-        <n-input v-model:value="searchQuery" placeholder="输入测试问题..." @keydown.enter="handleSearch" />
-        <n-space align="center">
-          <span>Top K: {{ top_k }}</span>
-          <n-slider v-model:value="top_k" :min="1" :max="10" style="flex: 1" />
-          <span>阈值: {{ threshold }}</span>
-          <n-slider v-model:value="threshold" :min="0.1" :max="0.9" :step="0.05" style="flex: 1" />
-          <n-switch v-model:value="enable_rerank">启用 Rerank</n-switch>
-          <n-button type="primary" @click="handleSearch" :loading="isSearching">执行检索</n-button>
-        </n-space>
-      </n-space>
+      <n-input v-model:value="searchQuery" placeholder="输入测试问题..." @keydown.enter="handleSearch" style="margin-bottom: 16px" />
+      
+      <!-- ✅ 修复：优化布局，分行显示参数，增加间距 -->
+      <div class="search-controls">
+        <!-- 第一行：数值调节参数 -->
+        <div class="control-row">
+          <div class="control-item">
+            <span class="label">Top K:</span>
+            <span class="value">{{ top_k }}</span>
+            <n-slider v-model:value="top_k" :min="1" :max="10" class="slider" />
+          </div>
+          <div class="control-item">
+            <span class="label">阈值:</span>
+            <span class="value">{{ threshold }}</span>
+            <n-slider v-model:value="threshold" :min="0.1" :max="0.9" :step="0.05" class="slider" />
+          </div>
+        </div>
+        
+        <!-- 第二行：操作区 -->
+        <div class="control-row actions">
+          <n-switch v-model:value="enable_rerank">
+            <template #checked>开启 Rerank</template>
+            <template #unchecked>关闭 Rerank</template>
+          </n-switch>
+          <n-button type="primary" @click="handleSearch" :loading="isSearching" class="search-btn">
+            执行检索
+          </n-button>
+        </div>
+      </div>
 
       <!-- 结果卡片流 -->
       <n-space v-if="searchResults.length > 0" vertical style="margin-top: 16px">
@@ -122,4 +140,51 @@ const handleSearch = async () => {
 .hint { font-size: 12px; color: #888; margin-top: 8px; }
 .source-tag { color: #888; font-size: 12px; }
 .content-text { font-size: 13px; line-height: 1.6; color: #ccc; white-space: pre-wrap; }
+
+/* ✅ 修复：检索控件布局样式 */
+.search-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.control-item {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 12px;
+}
+
+.label {
+  min-width: 50px;
+  font-size: 13px;
+  color: #a0a0a0;
+}
+
+.value {
+  min-width: 30px;
+  font-weight: bold;
+  color: #e0e0e0;
+}
+
+.slider {
+  flex: 1;
+  min-width: 120px;
+}
+
+.actions {
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.search-btn {
+  min-width: 100px;
+}
 </style>
