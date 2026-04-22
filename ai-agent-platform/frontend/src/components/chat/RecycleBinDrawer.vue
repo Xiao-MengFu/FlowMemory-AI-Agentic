@@ -2,7 +2,8 @@
 <script setup lang="ts">
 import { useChatStore } from '@/stores/chatStore'
 import { NDrawer, NDrawerContent, NList, NListItem, NButton, NIcon, NTime, NEmpty } from 'naive-ui'
-import { RestoreOutline, TrashOutline, CloseOutline } from '@vicons/ionicons5'
+// ✅ 修复：将不存在的 RestoreOutline 替换为 RefreshOutline
+import { RefreshOutline, TrashOutline, CloseOutline } from '@vicons/ionicons5'
 import { computed } from 'vue'
 
 const chatStore = useChatStore()
@@ -31,24 +32,19 @@ const handleRestore = (idx: number) => {
 
 // 永久删除
 const handlePermanentDelete = (idx: number) => {
-  // 直接从回收站移除（不恢复）
   chatStore.recycleBin.splice(idx, 1)
-}
-
-// 格式化删除时间
-const formatDeletedTime = (timestamp: number) => {
-  return new Date(timestamp).toLocaleString('zh-CN')
 }
 </script>
 
 <template>
-  <n-drawer v-model:show="visible" placement="right" :width="320">
-    <n-drawer-content title="🗑️ 回收站" closable>
-      <template #header-extra>
-        <n-button text size="small" @click="chatStore.clearRecycle()">
+  <n-drawer v-model:show="visible" placement="right" :width="360">
+    <n-drawer-content title="回收站" closable>
+      <!-- 清空过期按钮 -->
+      <div class="drawer-header-actions">
+        <n-button size="small" text type="error" @click="chatStore.clearRecycle()">
           清空过期
         </n-button>
-      </template>
+      </div>
 
       <n-empty
         v-if="recoverableItems.length === 0"
@@ -80,9 +76,10 @@ const formatDeletedTime = (timestamp: number) => {
             </div>
             
             <div class="item-actions">
+              <!-- ✅ 修复：图标组件名同步更新 -->
               <n-button size="small" type="primary" @click="handleRestore(idx)">
                 <template #icon>
-                  <n-icon><RestoreOutline /></n-icon>
+                  <n-icon><RefreshOutline /></n-icon>
                 </template>
                 恢复
               </n-button>
@@ -107,61 +104,16 @@ const formatDeletedTime = (timestamp: number) => {
 </template>
 
 <style scoped>
-.recycle-item {
-  padding: 8px 0;
-}
-
-.item-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 6px;
-}
-
-.role-badge {
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: #f0f0f0;
-  color: #666;
-}
-
-.role-badge.user {
-  background: #e6f4ff;
-  color: #1677ff;
-}
-
-.role-badge.assistant {
-  background: #f6ffed;
-  color: #52c41a;
-}
-
-.item-content {
-  font-size: 13px;
-  color: #333;
-  line-height: 1.5;
-  margin-bottom: 6px;
-  white-space: pre-wrap;
-}
-
-.item-meta {
-  font-size: 11px;
-  color: #999;
-  margin-bottom: 8px;
-}
-
-.item-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.drawer-footer {
-  text-align: center;
-  padding: 8px 0;
-}
-
-.hint {
-  font-size: 12px;
-  color: #999;
-}
+/* ... 样式保持不变 ... */
+.recycle-item { padding: 8px 0; }
+.item-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.role-badge { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: #f0f0f0; color: #666; }
+.role-badge.user { background: #e6f4ff; color: #1677ff; }
+.role-badge.assistant { background: #f6ffed; color: #52c41a; }
+.item-content { font-size: 13px; color: #333; line-height: 1.5; margin-bottom: 6px; white-space: pre-wrap; }
+.item-meta { font-size: 11px; color: #999; margin-bottom: 8px; }
+.item-actions { display: flex; gap: 8px; }
+.drawer-footer { text-align: center; padding: 8px 0; }
+.hint { font-size: 12px; color: #999; }
+.drawer-header-actions { text-align: right; margin-bottom: 8px; }
 </style>

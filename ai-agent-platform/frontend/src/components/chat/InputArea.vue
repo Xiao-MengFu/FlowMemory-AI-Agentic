@@ -16,30 +16,18 @@ const isSending = ref(false)
 // 简单模拟文件上传（实际项目中需处理文件二进制或 Base64）
 const uploadFileRef = ref()
 
-// 替换 InputArea.vue 中的 handleSend 函数
-const handleSend = () => {
-  if (!inputValue.value.trim()) return
-  
-  const content = inputValue.value.trim()
-  
-  // 1. 添加用户消息
-  chatStore.addMessage({
-    role: 'user',
-    content: content,
-    timestamp: Date.now()
-  })
-  
-  // 2. 清空输入框
+const handleSend = async () => {
+  if (!inputValue.value.trim() || isSending.value) return
+  isSending.value = true
+  chatStore.addMessage({ role: 'user', content: inputValue.value, timestamp: Date.now() })
   inputValue.value = ''
   
-  // 3. 模拟助手回复（延迟 1 秒）
-  setTimeout(() => {
-    chatStore.addMessage({
-      role: 'assistant',
-      content: `✅ 收到你的消息：${content}\n\n（这是模拟回复，后端对接后这里会显示真实 AI 响应）`,
-      timestamp: Date.now()
-    })
-  }, 1000)
+  const formData = new FormData()
+  formData.append('agent_id', '1') // 替换为实际 Agent ID
+  formData.append('message', chatStore.messages[chatStore.messages.length - 1].content)
+  
+  await chatStore.handleStreamChat(formData)
+  isSending.value = false
 }
 
 const handleKeyDown = (e: KeyboardEvent) => {
