@@ -1,52 +1,79 @@
 <!-- frontend/src/App.vue -->
 <script setup lang="ts">
-import { NConfigProvider, NMessageProvider, NDialogProvider, NNotificationProvider, darkTheme, zhCN, dateZhCN } from 'naive-ui'
-import { onMounted } from 'vue'
+import { ref, h } from 'vue'
+import { 
+  NConfigProvider, NMessageProvider, NDialogProvider, NNotificationProvider, 
+  NLayout, NLayoutSider, NLayoutContent, NMenu, 
+  darkTheme, zhCN, dateZhCN, type MenuOption 
+} from 'naive-ui'
+import { ChatbubbleEllipsesOutline, SettingsOutline, BookOutline } from '@vicons/ionicons5'
 import ChatView from './views/ChatView.vue'
+import KnowledgeView from './views/KnowledgeView.vue'
+import ConfigDrawer from './components/ConfigDrawer.vue'
 
-// ✅ 修复：移除 useMessage。根组件不能直接消费自身的 Provider。
+const activeKey = ref('chat')
+const showConfigDrawer = ref(false)
 
-onMounted(() => {
-  // ✅ 全局异常拦截器：仅保留日志记录，避免 UI 报错导致无限循环
-  window.onerror = (msg, url, line, col, error) => {
-    // 过滤掉 ResizeObserver 等无害浏览器内部警告
-    if (typeof msg === 'string' && !msg.includes('ResizeObserver') && !msg.includes('error on')) {
-      console.error('[Global Error]', { msg, url, line, error })
-      // 可选：在这里你可以调用一个不依赖 Vue 的 toast 库，或者仅记录日志
-    }
-    return false // 允许默认行为（打印到控制台）
+// 侧边栏菜单配置
+const menuOptions: MenuOption[] = [
+  { label: '💬 智能对话', key: 'chat', icon: () => h(ChatbubbleEllipsesOutline) },
+  { label: '📚 知识库', key: 'knowledge', icon: () => h(BookOutline) },
+  { label: '⚙️ 系统配置', key: 'config', icon: () => h(SettingsOutline) }
+]
+
+// 菜单点击处理
+const handleMenuClick = (key: string) => {
+  if (key === 'config') {
+    showConfigDrawer.value = true // 配置项保持抽屉交互，不切换主视图
+    return
   }
-
-  window.addEventListener('unhandledrejection', (e) => {
-    console.error('[Unhandled Rejection]', e.reason)
-  })
-})
+  activeKey.value = key
+}
 </script>
 
 <template>
-  <!-- 提供全局 Provider -->
   <n-config-provider :theme="darkTheme" :locale="zhCN" :date-locale="dateZhCN">
     <n-message-provider>
       <n-dialog-provider>
         <n-notification-provider>
-          <!-- 主视图入口 -->
-          <!-- 如果使用了 Vue Router -->
-          <!-- <router-view v-if="$router" /> -->
-          <!-- 如果没有使用 Vue Router，直接挂载 ChatView -->
-          <ChatView/>
+          <n-layout has-sider class="app-root">
+            <!-- 左侧边栏 -->
+            <n-layout-sider bordered :width="220" :native-scrollbar="false" class="sider">
+              <div class="logo">🤖 AI Agent 平台</div>
+              <n-menu :options="menuOptions" :value="activeKey" @update:value="handleMenuClick" />
+            </n-layout-sider>
+            
+            <!-- 主内容区 -->
+            <n-layout class="main-area">
+              <n-layout-content :native-scrollbar="false" class="content-scroll">
+                <ChatView v-if="activeKey === 'chat'" />
+                <KnowledgeView v-if="activeKey === 'knowledge'" />
+              </n-layout-content>
+            </n-layout>
+          </n-layout>
+          
+          <!-- 全局配置抽屉 -->
+          <ConfigDrawer v-model:show="showConfigDrawer" />
         </n-notification-provider>
       </n-dialog-provider>
     </n-message-provider>
   </n-config-provider>
 </template>
 
-<!-- 引入 ChatView 用于无路由时的直接挂载 -->
-<script lang="ts">
-import ChatView from './views/ChatView.vue'
-export default { components: { ChatView } }
-</script>
-
-<style>
-html, body { margin: 0; padding: 0; background: #18181c; color: #fff; }
-.app-root { height: 100vh; width: 100vw; overflow: hidden; }
+<style scoped>
+.app-root { height: 100vh; width: 100vw; }
+.sider { background: #1c1c21; }
+.logo { 
+  height: 64px; 
+  display: flex; 
+  align-items: center; 
+  justify-content: center; 
+  font-size: 18px; 
+  font-weight: 700; 
+  color: #fff; 
+  border-bottom: 1px solid #333; 
+  letter-spacing: 1px;
+}
+.main-area { background: #18181c; }
+.content-scroll { height: 100%; }
 </style>
