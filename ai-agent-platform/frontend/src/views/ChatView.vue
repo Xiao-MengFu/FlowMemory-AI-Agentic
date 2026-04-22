@@ -1,41 +1,85 @@
-<!-- frontend/src/views/ChatView.vue -->
 <script setup lang="ts">
 import { useChatStore } from '@/stores/chatStore'
 import ChatCanvas from '@/components/chat/ChatCanvas.vue'
-import { onMounted } from 'vue'
+import { onMounted, computed } from 'vue'
+import { NEmpty, NIcon } from 'naive-ui'
+import { SparklesOutline } from '@vicons/ionicons5'
 
 const chatStore = useChatStore()
 
-// 注入测试数据（仅开发环境，生产环境可移除）
+// 初始化默认分支
 onMounted(() => {
-  // 如果已有消息则不重复注入
-  if (chatStore.messages.length === 0) {
-    chatStore.addMessage({ 
-      role: 'user', 
-      content: '请帮我分析一下这份劳动合同的风险点，特别是关于试用期的部分。', 
-      files: [], 
-      timestamp: Date.now() - 120000 
-    })
-    chatStore.addMessage({ 
-      role: 'assistant', 
-      content: '收到，正在为您分析劳动合同中的常见风险条款...\n\n1. **试用期规定**：需注意试用期长度是否符合合同期限要求（如1年合同试用期不得超过2个月）。\n2. **竞业限制**：检查是否约定了合理的经济补偿。\n3. **违约金条款**：除专项培训和竞业限制外，企业不得随意约定违约金。', 
-      timestamp: Date.now() - 60000 
-    })
-    chatStore.addMessage({ 
-      role: 'user', 
-      content: '这份文件里还提到了保密协议，具体怎么理解？', 
-      files: ['保密协议_v2.pdf'], 
-      timestamp: Date.now() 
-    })
-  }
+  chatStore.initDefaultBranch()
+  console.log('✅ ChatView 已加载，分支初始化完成')
 })
+
+// 检查是否为空状态
+const isEmpty = computed(() => chatStore.messages.length === 0)
 </script>
 
 <template>
-  <!-- ChatCanvas 已包含完整布局：Header + MessageList + InputArea + Outline -->
-  <ChatCanvas />
+  <div class="chat-view-container">
+    <ChatCanvas />
+    
+    <!-- 空状态欢迎屏 -->
+    <Transition name="fade">
+      <div v-if="isEmpty" class="empty-state-overlay">
+        <div class="empty-content">
+          <n-icon size="48" color="#888" :component="SparklesOutline" />
+          <h2>欢迎使用 AI Agent 搭建平台</h2>
+          <p>请在下方输入框输入消息开始对话</p>
+        </div>
+      </div>
+    </Transition>
+  </div>
 </template>
 
 <style scoped>
-/* 如果需要全局样式，可在此添加 */
+.chat-view-container {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  background-color: #18181c;
+  overflow: hidden;
+}
+
+.empty-state-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.empty-content {
+  text-align: center;
+  opacity: 0.6;
+}
+
+.empty-content h2 {
+  margin: 16px 0 8px;
+  font-size: 24px;
+  font-weight: 600;
+  color: #e0e0e0;
+}
+
+.empty-content p {
+  font-size: 14px;
+  color: #888;
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.5s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
 </style>

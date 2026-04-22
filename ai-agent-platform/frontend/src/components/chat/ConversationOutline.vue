@@ -107,7 +107,8 @@ const handleNodeClick = (nodeId: string) => {
   position: fixed;
   right: 20px;
   top: 80px;
-  bottom: 80px;
+  /* ✅ 修复：增加底部间距，防止与 Footer 输入区重叠 */
+  bottom: 120px; 
   width: 240px;
   background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(10px);

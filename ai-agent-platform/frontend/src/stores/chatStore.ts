@@ -277,6 +277,7 @@ export const useChatStore = defineStore('chat', () => {
     createBranch, switchBranch, addMessage, appendToMessage, updateMessage,
     softDelete, restoreFromRecycle, recoverableItems,
     computeOutlineNodes, scrollToMessage,
-    handleStreamChat // ✅ 暴露流式对话方法
+    handleStreamChat, // ✅ 暴露流式对话方法
+    initDefaultBranch
   }
 })

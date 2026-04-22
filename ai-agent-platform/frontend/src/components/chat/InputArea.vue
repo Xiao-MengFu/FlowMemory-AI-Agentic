@@ -1,126 +1,174 @@
-<!-- frontend/src/components/chat/InputArea.vue -->
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, nextTick } from 'vue'
 import { useChatStore } from '@/stores/chatStore'
-import { NButton, NInput, NIcon, NUpload, NTooltip, useMessage, type UploadFileInfo } from 'naive-ui'
-import { Send, PaperPlane } from '@vicons/ionicons5'
-console.log('✅ InputArea 组件已加载')
+import { NButton, NInput, NIcon, useMessage } from 'naive-ui'
+import { Send, AttachOutline } from '@vicons/ionicons5'
 
 const chatStore = useChatStore()
 const message = useMessage()
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const inputRef = ref<any>(null)
 
 const inputValue = ref('')
 const isSending = ref(false)
-const attachedFiles = ref<UploadFileInfo[]>([])
+const attachedFiles = ref<File[]>([])
 
-// Naive UI 上传配置（仅预览不自动提交）
-const uploadProps = {
-  accept: '.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv',
-  multiple: true,
-  max: 5,
-  showFileList: true,
-  customRequest: () => true, // 拦截默认请求，改为手动提交
-  onFinish: ({ file }: { file: UploadFileInfo }) => {
-    attachedFiles.value.push(file)
-    return file
+// 处理文件选择
+const handleFileSelect = (event: Event) => {
+  const input = event.target as HTMLInputElement
+  if (input.files && input.files.length > 0) {
+    attachedFiles.value = Array.from(input.files)
   }
 }
 
-// 构建 FormData 并调用流式接口
+// 移除文件
+const removeFile = (idx: number) => {
+  attachedFiles.value.splice(idx, 1)
+}
+
+// 触发文件选择
+const triggerFileSelect = () => {
+  fileInputRef.value?.click()
+}
+
+// 发送消息
 const handleSend = async () => {
   if (!inputValue.value.trim() && attachedFiles.value.length === 0) return
   if (isSending.value || chatStore.isStreaming) return
 
-  isSending.value = true
-  const textContent = inputValue.value.trim()
-
+  console.log('📤 发送消息:', inputValue.value)
+  
+  const content = inputValue.value.trim()
+  
   try {
-    const formData = new FormData()
-    formData.append('agent_id', '1') // 🔧 替换为实际选择的 Agent ID
-    formData.append('message', textContent)
-
-    // 附加多模态文件
-    for (const file of attachedFiles.value) {
-      if (file.file) formData.append('files', file.file)
-    }
-
-    // 调用 Pinia Store 真实流式接口
-    await chatStore.handleStreamChat(formData)
-  } catch (error: any) {
-    message.error(`发送失败: ${error.message || '未知错误'}`)
-    // 若失败，清空临时附件以防数据丢失
+    isSending.value = true
+    
+    // 1. 添加用户消息到 store
     chatStore.addMessage({
-      role: 'assistant',
-      content: `⚠️ 请求失败: ${error.message}`,
+      role: 'user',
+      content: content,
+      files: attachedFiles.value.map(f => f.name),
       timestamp: Date.now()
     })
-  } finally {
-    isSending.value = false
+    
+    // 2. 清空输入框和文件
     inputValue.value = ''
     attachedFiles.value = []
+    if (fileInputRef.value) {
+      fileInputRef.value.value = ''
+    }
+    
+    // ✅ 修复：等待 DOM 更新后，强制重置输入框高度
+    await nextTick()
+    if (inputRef.value) {
+      // 触发 Naive UI Input 组件的内部重置逻辑
+      const textarea = inputRef.value.$el?.querySelector('textarea')
+      if (textarea) {
+        textarea.style.height = 'auto'
+      }
+    }
+    
+    // 3. 模拟助手回复（后续对接真实 API）
+    setTimeout(() => {
+      chatStore.addMessage({
+        role: 'assistant',
+        content: `✅ 收到你的消息：${content}\n\n（这是模拟回复，后端对接后会显示真实 AI 响应）`,
+        timestamp: Date.now()
+      })
+      isSending.value = false
+    }, 1000)
+    
+  } catch (error) {
+    console.error('发送失败:', error)
+    message.error('发送失败，请重试')
+    isSending.value = false
   }
 }
 
+// 处理键盘事件
 const handleKeyDown = (e: KeyboardEvent) => {
-  // Ctrl+Enter 或 Cmd+Enter 发送，Shift+Enter 换行
-  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+  // Enter 发送，Shift+Enter 换行
+  if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
     handleSend()
   }
+}
+
+// ✅ 修复：输入框内容变化时，确保 placeholder 正常显示
+const handleInputUpdate = (value: string) => {
+  inputValue.value = value
 }
 </script>
 
 <template>
   <div class="input-area">
     <div class="input-container">
-      <!-- 文件上传区域 -->
-      <n-upload
-        v-bind="uploadProps"
-        :show-file-list="false"
-        @update:file-list="attachedFiles = $event"
+      <!-- 隐藏的文件输入 -->
+      <input
+        ref="fileInputRef"
+        type="file"
+        multiple
+        accept=".png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv"
+        @change="handleFileSelect"
+        class="hidden-file-input"
+      />
+      
+      <!-- 上传按钮 -->
+      <NButton 
+        text 
+        size="large" 
+        @click="triggerFileSelect"
+        class="upload-btn"
+        title="上传附件"
       >
-        <n-tooltip trigger="hover">
-          <template #trigger>
-            <n-button text size="large" class="upload-btn">
-              <template #icon><n-icon><PaperPlane /></n-icon></template>
-            </n-button>
-          </template>
-          上传附件 (图片/文本)
-        </n-tooltip>
-      </n-upload>
+        <template #icon>
+          <NIcon>
+            <AttachOutline />
+          </NIcon>
+        </template>
+      </NButton>
 
-      <!-- 已选文件标签展示 -->
+      <!-- 已选文件标签 -->
       <div v-if="attachedFiles.length > 0" class="attached-tags">
-        <span v-for="f in attachedFiles" :key="f.id" class="file-tag">
-          📎 {{ f.name }}
-          <span class="remove" @click="attachedFiles = attachedFiles.filter(x => x.id !== f.id)">×</span>
+        <span 
+          v-for="(file, idx) in attachedFiles" 
+          :key="file.name + idx" 
+          class="file-tag"
+        >
+          📎 {{ file.name }}
+          <span class="remove" @click="removeFile(idx)">×</span>
         </span>
       </div>
 
-      <!-- 多行文本输入 -->
-      <n-input
+      <!-- 文本输入框 -->
+      <NInput
+        ref="inputRef"
         v-model:value="inputValue"
         type="textarea"
         :rows="1"
-        placeholder="输入消息... (Shift+Enter 换行, Ctrl+Enter 发送)"
+        placeholder="输入消息... (Shift+Enter 换行)"
         :autosize="{ minRows: 1, maxRows: 4 }"
         @keydown="handleKeyDown"
+        @update:value="handleInputUpdate"
         class="chat-input"
         :disabled="isSending || chatStore.isStreaming"
       />
       
-      <n-button
+      <NButton
         type="primary"
         circle
         size="medium"
         :loading="isSending || chatStore.isStreaming"
         :disabled="(!inputValue.trim() && attachedFiles.length === 0) || isSending || chatStore.isStreaming"
         @click="handleSend"
+        class="send-btn"
       >
         <template #icon>
-          <n-icon><Send /></n-icon>
+          <NIcon>
+            <Send />
+          </NIcon>
         </template>
-      </n-button>
+      </NButton>
     </div>
   </div>
 </template>
@@ -146,13 +194,19 @@ const handleKeyDown = (e: KeyboardEvent) => {
   position: relative;
 }
 
+.hidden-file-input {
+  display: none;
+}
+
 .attached-tags {
+  position: absolute;
+  top: -32px;
+  left: 52px;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  position: absolute;
-  top: -30px;
-  left: 12px;
+  max-width: calc(100% - 120px);
+  z-index: 5;
 }
 
 .file-tag {
@@ -164,12 +218,14 @@ const handleKeyDown = (e: KeyboardEvent) => {
   display: flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
 }
 
 .file-tag .remove {
   cursor: pointer;
   color: #ff4d4f;
   font-weight: bold;
+  margin-left: 4px;
 }
 
 .chat-input {
@@ -178,10 +234,40 @@ const handleKeyDown = (e: KeyboardEvent) => {
   border: none !important;
   box-shadow: none !important;
 }
+
+/* ✅ 修复：确保 placeholder 正确显示 */
 .chat-input :deep(.n-input-wrapper) {
   background: transparent !important;
   color: #eee;
 }
-.upload-btn { color: #888; padding: 4px; }
-.upload-btn:hover { color: #fff; }
+
+.chat-input :deep(textarea) {
+  background: transparent !important;
+  color: #eee;
+  resize: none;
+  /* 确保 placeholder 位置正确 */
+  &::placeholder {
+    color: #888;
+    opacity: 1;
+  }
+}
+
+.upload-btn {
+  color: #888;
+  padding: 4px;
+  flex-shrink: 0;
+}
+
+.upload-btn:hover {
+  color: #fff;
+}
+
+.send-btn {
+  flex-shrink: 0;
+}
+
+.send-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 </style>
