@@ -6,13 +6,14 @@ import {
   darkTheme, zhCN, dateZhCN, type MenuOption 
 } from 'naive-ui'
 
-// ✅ 修复：在导入列表中增加 GitNetworkOutline
-import { ChatbubbleEllipsesOutline, SettingsOutline, BookOutline, GitNetworkOutline } from '@vicons/ionicons5'
+import { ChatbubbleEllipsesOutline, SettingsOutline, BookOutline, GitNetworkOutline, ListOutline } from '@vicons/ionicons5'
 
 import ChatView from './views/ChatView.vue'
 import KnowledgeView from './views/KnowledgeView.vue'
 import ConfigDrawer from './components/ConfigDrawer.vue'
-import AgentOrchestrator from './components/workflow/AgentOrchestrator.vue' // ✅ 新增：导入多智能体编排组件
+import PipelineEditor from './components/pipeline/PipelineEditor.vue'
+import AgentOrchestrator from './components/workflow/AgentOrchestrator.vue'
+import PlanView from './views/PlanView.vue'
 
 const activeKey = ref('chat')
 const showConfigDrawer = ref(false)
@@ -21,8 +22,9 @@ const showConfigDrawer = ref(false)
 const menuOptions: MenuOption[] = [
   { label: '💬 智能对话', key: 'chat', icon: () => h(ChatbubbleEllipsesOutline) },
   { label: '📚 知识库', key: 'knowledge', icon: () => h(BookOutline) },
-  // ✅ 这里使用了 GitNetworkOutline，必须确保上方已导入
   { label: '🤝 协同编排', key: 'workflow', icon: () => h(GitNetworkOutline) }, 
+  { label: '🔄 工作流编排', key: 'pipeline', icon: () => h(GitNetworkOutline) },
+  { label: '📋 自主规划', key: 'plan', icon: () => h(ListOutline) },
   { label: '⚙️ 系统配置', key: 'config', icon: () => h(SettingsOutline) }
 ]
 
@@ -64,8 +66,9 @@ const handleMenuClick = (key: string) => {
                 <!-- 路由视图切换 -->
                 <ChatView v-if="activeKey === 'chat'" />
                 <KnowledgeView v-if="activeKey === 'knowledge'" />
-                <!-- ✅ 新增：协同编排视图挂载点 -->
-                <AgentOrchestrator v-if="activeKey === 'workflow'" /> 
+                <PipelineEditor v-if="activeKey === 'pipeline'" />
+                <PlanView v-if="activeKey === 'plan'" />
+                <AgentOrchestrator v-if="activeKey === 'workflow'" />
               </n-layout-content>
             </n-layout>
           </n-layout>
