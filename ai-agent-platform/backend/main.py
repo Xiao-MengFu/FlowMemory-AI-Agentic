@@ -19,6 +19,9 @@ from backend.api.endpoints.models import router as models_router
 from backend.api.endpoints.agents import router as agents_router
 from backend.api.endpoints.chat import router as chat_router
 from backend.api.endpoints.knowledge import router as knowledge_router
+from backend.api.endpoints.memory import router as memory_router
+from backend.api.endpoints.tracing import router as tracing_router
+from backend.api.endpoints.stats import router as stats_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -106,6 +109,9 @@ app.include_router(models_router, prefix="/api", tags=["模型配置中心"])
 app.include_router(agents_router, prefix="/api", tags=["智能体配置中心"])
 app.include_router(chat_router, prefix="/api", tags=["对话交互"])
 app.include_router(knowledge_router, prefix="/api", tags=["RAG 知识库"])
+app.include_router(memory_router, prefix="/api", tags=["记忆系统"])
+app.include_router(tracing_router, prefix="/api", tags=["执行追踪"])
+app.include_router(stats_router, prefix="/api", tags=["Token 统计"])
 
 @app.get("/", tags=["Root"])
 async def root():

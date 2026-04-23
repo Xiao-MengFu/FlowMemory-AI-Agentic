@@ -1,4 +1,5 @@
 # backend/api/endpoints/chat.py
+import os
 import uuid
 import json
 import traceback
@@ -11,6 +12,9 @@ from backend.core.logger import logger
 from backend.services.multimodal_processor import MultimodalProcessor
 from backend.services.vlm_service import VLMService
 from backend.models.schemas import AgentConfig
+from backend.services.memory.ring_buffer import RingBufferMemory
+# from backend.services.tracing.tracer import ExecutionTracer, TokenCounter
+from backend.services.tracing.tracer import ExecutionTracer
 from sqlalchemy import select
 
 router = APIRouter(prefix="/chat", tags=["对话交互"])
