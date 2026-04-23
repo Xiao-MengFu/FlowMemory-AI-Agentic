@@ -4,73 +4,118 @@ import { ref, computed } from 'vue'
 import axios from 'axios'
 
 export interface Message {
-  id: string; role: 'user' | 'assistant'; content: string; files?: string[]; timestamp: number
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  files?: string[]
+  timestamp: number
 }
+
 export interface Branch {
-  id: string; name: string; parentBranchId: string | null
-  divergeAtIndex: number | null // 🔹 记录该分支从第几条消息开始分叉
-  version: number; totalVersions: number; messages: Message[]; createdAt: number
+  id: string
+  name: string
+  parentBranchId: string | null
+  divergeAtIndex: number | null
+  version: number
+  totalVersions: number
+  messages: Message[]
+  createdAt: number
 }
-export interface OutlineNode { id: string; summary: string; anchor: string; level: number; timestamp: number }
+
+export interface RecycleItem {
+  message: Message
+  originalBranchId: string
+  indexInBranch: number
+  deletedAt: number
+}
+
+export interface OutlineNode { 
+  id: string
+  summary: string
+  anchor: string
+  level: number
+  timestamp: number 
+}
 
 export const useChatStore = defineStore('chat', () => {
   const branches = ref<Map<string, Branch>>(new Map())
   const activeBranchId = ref('main')
-  const outlineNodes = ref<OutlineNode[]>([])
   const isStreaming = ref(false)
+  const recycleBin = ref<RecycleItem[]>([])
+  // ✅ 修复：明确定义并导出大纲节点
+  const outlineNodes = ref<OutlineNode[]>([])
 
   const activeBranch = computed(() => branches.value.get(activeBranchId.value))
   const messages = computed(() => activeBranch.value?.messages || [])
+  const recoverableItems = computed(() => recycleBin.value)
+
   const branchVersionLabel = computed(() => {
     const b = activeBranch.value
     return b ? `${b.version}/${b.totalVersions}` : '1/1'
   })
 
-  // ✅ 核心：创建分叉分支并准备重发
-  function createForkBranch(msgIndex: number, newPrompt: string): string {
+  function addMessage(msg: Omit<Message, 'id'>): string {
     const branch = activeBranch.value
     if (!branch) throw new Error('No active branch')
+    const newMsg = { ...msg, id: crypto.randomUUID() }
+    branch.messages.push(newMsg)
+    computeOutlineNodes() // ✅ 同步更新大纲
+    return newMsg.id
+  }
 
+  function softDelete(msgId: string) {
+    const branch = activeBranch.value
+    if (!branch) return
+    const idx = branch.messages.findIndex(m => m.id === msgId)
+    if (idx === -1) return
+    const removedMsg = branch.messages.splice(idx, 1)[0]
+    recycleBin.value.push({
+      message: removedMsg,
+      originalBranchId: branch.id,
+      indexInBranch: idx,
+      deletedAt: Date.now()
+    })
+    computeOutlineNodes() // ✅ 同步更新大纲
+  }
+
+  function restoreFromRecycle(binIdx: number) {
+    const item = recycleBin.value[binIdx]
+    if (!item) return
+    const branch = branches.value.get(item.originalBranchId)
+    if (!branch) return
+    branch.messages.splice(item.indexInBranch, 0, item.message)
+    recycleBin.value.splice(binIdx, 1)
+    computeOutlineNodes() // ✅ 同步更新大纲
+  }
+
+  async function forkAndResend(msgIndex: number, newPrompt: string) {
+    const branch = activeBranch.value
+    if (!branch || isStreaming.value) return
+    const history = branch.messages.slice(0, msgIndex)
+    const newUserMsg: Message = { id: crypto.randomUUID(), role: 'user', content: newPrompt, timestamp: Date.now() }
     const newId = `fork_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
     const newVer = branch.totalVersions + 1
 
-    // 截取到编辑节点之前的历史
-    const history = branch.messages.slice(0, msgIndex)
-    // 追加修改后的用户提示词
-    const newUserMsg: Message = {
-      id: crypto.randomUUID(), role: 'user', content: newPrompt,
-      timestamp: Date.now(), branchId: newId, version: history.length + 1
-    }
-
     const forkBranch: Branch = {
       id: newId, name: `分支 ${newVer}`, parentBranchId: branch.id,
-      divergeAtIndex: msgIndex,
-      version: newVer, totalVersions: newVer,
+      divergeAtIndex: msgIndex, version: newVer, totalVersions: newVer,
       messages: [...history, newUserMsg], createdAt: Date.now()
     }
 
     branches.value.set(branch.id, { ...branch, totalVersions: newVer })
     branches.value.set(newId, forkBranch)
-    activeBranchId.value = newId // 自动切换到新分支
-    computeOutlineNodes()
-    return newId
-  }
+    activeBranchId.value = newId
+    computeOutlineNodes() // ✅ 同步更新大纲
 
-  // ✅ 核心：流式重发逻辑（适配新分支）
-  async function streamResend(formData: FormData) {
-    if (isStreaming.value) return
     isStreaming.value = true
-
-    // 预先插入空助手消息占位
-    const branch = activeBranch.value
-    if (!branch) return
     const assistantId = crypto.randomUUID()
-    branch.messages.push({
-      id: assistantId, role: 'assistant', content: '',
-      timestamp: Date.now(), branchId: activeBranchId.value, version: branch.messages.length + 1
-    })
+    forkBranch.messages.push({ id: assistantId, role: 'assistant', content: '', timestamp: Date.now() })
 
     try {
+      const formData = new FormData()
+      formData.append('agent_id', '1')
+      formData.append('message', newPrompt)
+      
       const response = await axios.post('/api/chat', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
         responseType: 'stream'
@@ -94,73 +139,58 @@ export const useChatStore = defineStore('chat', () => {
           try {
             const event = JSON.parse(dataStr)
             if (event.type === 'token') {
-              const msg = branch.messages.find(m => m.id === assistantId)
+              const msg = forkBranch.messages.find(m => m.id === assistantId)
               if (msg) msg.content += event.content
             }
           } catch {}
         }
       }
     } catch (err: any) {
-      const msg = branch.messages.find(m => m.id === assistantId)
-      if (msg) msg.content += `\n\n⚠️ 重发失败: ${err.message}`
+      const msg = forkBranch.messages.find(m => m.id === assistantId)
+      if (msg) msg.content += `\n\n⚠️ 生成失败: ${err.message}`
     } finally {
       isStreaming.value = false
-      computeOutlineNodes()
+      computeOutlineNodes() // ✅ 同步更新大纲
     }
-  }
-
-  // ✅ 修复：确保 addMessage 定义完整并导出
-  function addMessage(msg: Omit<Message, 'id' | 'branchId' | 'version'>): string | undefined {
-    const branch = activeBranch.value
-    if (!branch) return
-    const newMsg: Message = {
-      ...msg,
-      id: crypto.randomUUID(),
-      branchId: activeBranchId.value,
-      version: branch.messages.length + 1
-    }
-    branch.messages.push(newMsg)
-    computeOutlineNodes()
-    return newMsg.id
-  }
-
-  function updateMessage(msgId: string, content: string) {
-    const branch = activeBranch.value
-    if (!branch) return false
-    const idx = branch.messages.findIndex(m => m.id === msgId)
-    if (idx === -1) return false
-    branch.messages[idx].content = content
-    computeOutlineNodes()
-    return true
   }
 
   function switchBranch(branchId: string) {
     if (branches.value.has(branchId)) {
       activeBranchId.value = branchId
-      computeOutlineNodes()
+      computeOutlineNodes() // ✅ 同步更新大纲
     }
   }
 
+  // ✅ 修复：计算大纲节点
   function computeOutlineNodes() {
     outlineNodes.value = messages.value.filter(m => m.role === 'user').map(m => ({
-      id: m.id, summary: m.content.slice(0, 20) + (m.content.length > 20 ? '...' : ''),
-      anchor: `msg-${m.id}`, level: 0, timestamp: m.timestamp
+      id: m.id,
+      summary: m.content.slice(0, 20) + (m.content.length > 20 ? '...' : ''),
+      anchor: `msg-${m.id}`,
+      level: 0,
+      timestamp: m.timestamp
     }))
   }
 
-  function initDefaultBranch() {
-    if (branches.value.size === 0) {
-      branches.value.set('main', { id: 'main', name: '主对话', parentBranchId: null, divergeAtIndex: null, version: 1, totalVersions: 1, messages: [], createdAt: Date.now() })
-      activeBranchId.value = 'main'
-    }
+  // ✅ 修复：滚动到指定消息
+  function scrollToMessage(msgId: string) {
+    const el = document.getElementById(`msg-${msgId}`)
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
-  initDefaultBranch()
 
-  // ✅ 修复：在 return 中补全 addMessage
+  if (branches.value.size === 0) {
+    branches.value.set('main', {
+      id: 'main', name: '主对话', parentBranchId: null, divergeAtIndex: null,
+      version: 1, totalVersions: 1, messages: [], createdAt: Date.now()
+    })
+    computeOutlineNodes()
+  }
+
+  // ✅ 关键：确保所有响应式变量和函数都在 return 中导出
   return {
-    branches, activeBranchId, outlineNodes, isStreaming,
+    branches, activeBranchId, isStreaming, recycleBin, recoverableItems, outlineNodes,
     activeBranch, messages, branchVersionLabel,
-    addMessage, updateMessage, // <--- 关键修复
-    createForkBranch, streamResend, switchBranch, computeOutlineNodes, initDefaultBranch
+    addMessage, softDelete, restoreFromRecycle, forkAndResend, switchBranch,
+    computeOutlineNodes, scrollToMessage
   }
 })

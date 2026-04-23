@@ -68,6 +68,12 @@ watch(() => chatStore.isStreaming, (newVal) => {
     <ConversationOutline />
     <RecycleBinDrawer v-model:show="showRecycleBin" />
   </div>
+
+    <!-- 🔹 独立回收站悬浮按钮 -->
+    <div class="recycle-fab" @click="showRecycleBin = true">
+      <NIcon size="20" :component="TrashOutline" />
+      <span>回收站</span>
+    </div>
 </template>
 
 <style scoped>
@@ -82,4 +88,30 @@ watch(() => chatStore.isStreaming, (newVal) => {
 .canvas-footer { flex-shrink: 0; z-index: 10; background: rgba(24, 24, 24, 0.95); min-height: 80px; border-top: 1px solid #333; }
 .canvas-main::-webkit-scrollbar { width: 6px; } .canvas-main::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
 .footer-toolbar { display: flex; justify-content: flex-end; padding: 4px 16px; background: rgba(24, 24, 24, 0.5); border-bottom: 1px solid #333; }
+.recycle-fab {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  width: 56px;
+  height: 56px;
+  background: #2a2a2d;
+  border: 1px solid #444;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #888;
+  font-size: 10px;
+  gap: 2px;
+  cursor: pointer;
+  z-index: 100; /* 最高层级 */
+  transition: all 0.2s;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+}
+.recycle-fab:hover {
+  background: #333;
+  color: #fff;
+  transform: translateY(-2px);
+}
 </style>
