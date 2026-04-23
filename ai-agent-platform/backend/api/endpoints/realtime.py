@@ -1,3 +1,4 @@
+# backend/api/endpoints/realtime.py
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from backend.services.realtime.session_manager import RealtimeSessionManager
 from backend.core.logger import logger
@@ -10,6 +11,7 @@ session_manager = RealtimeSessionManager()
 async def realtime_endpoint(websocket: WebSocket):
     await websocket.accept()
     session_id = None
+    
     try:
         while True:
             raw_data = await websocket.receive_text()
@@ -32,16 +34,45 @@ async def realtime_endpoint(websocket: WebSocket):
                         audio_b64=payload.get("audio_base64", ""),
                         is_final=payload.get("is_final", False)
                     )
-                    await websocket.send_json({"cmd": "response", **response})
+                    
+                    # 处理音频流响应
+                    if response.get("status") == "success" and "audio_stream" in response:
+                        # 先发送文本回复
+                        await websocket.send_json({
+                            "cmd": "response",
+                            "text": response["text"],
+                            "reply": response["reply"],
+                            "trace_enabled": response.get("trace_enabled")
+                        })
+                        # 再流式推送音频块
+                        async for audio_b64 in response["audio_stream"]:
+                            await websocket.send_json({
+                                "cmd": "audio_chunk",
+                                "audio_base64": audio_b64,
+                                "is_final": False
+                            })
+                        # 发送结束信号
+                        await websocket.send_json({
+                            "cmd": "audio_chunk",
+                            "audio_base64": "",
+                            "is_final": True
+                        })
+                    else:
+                        await websocket.send_json({"cmd": "response", **response})
 
             elif cmd == "text_fallback" and session_id:
-                # 文本兜底（当麦克风不可用时）
                 session = await session_manager.get_session(session_id)
                 if session:
+                    # 文本兜底模式
                     response = await session.process_audio_chunk(
                         audio_b64="", is_final=True
                     )
-                    await websocket.send_json({"cmd": "response", "text": payload.get("text", ""), "reply": "文本模式回复占位", **response})
+                    await websocket.send_json({
+                        "cmd": "response",
+                        "text": payload.get("text", ""),
+                        "reply": response.get("reply", "文本模式回复占位"),
+                        **response
+                    })
 
             elif cmd == "interrupt" and session_id:
                 session = await session_manager.get_session(session_id)
