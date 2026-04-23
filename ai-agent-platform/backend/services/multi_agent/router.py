@@ -1,89 +1,98 @@
 # backend/services/multi_agent/router.py
+import json
 from typing import Dict, List, Optional, Any
-from agentscope.agent import ReActAgent
+from agentscope.message import Msg
 from backend.core.logger import logger
 from backend.services.agent_engine import AgentEngine
 
-class RouterAgent:
+class MultiAgentRouter:
     """
-    路由智能体：根据用户意图分发任务给子智能体
-    支持：意图分类 → 智能体选择 → 上下文传递 → 结果聚合
+    多智能体路由与交接引擎
+    支持：意图路由 (Router)、顺序交接 (Handoffs)、上下文无损传递
     """
-    
-    def __init__(self, router_agent_id: int, sub_agents: Dict[str, AgentEngine]):
-        """
-        :param router_agent_id: 路由智能体 ID
-        :param sub_agents: {agent_key: AgentEngine} 子智能体映射
-        """
-        self.router_agent_id = router_agent_id
-        self.sub_agents = sub_agents
+    def __init__(self):
+        self._sub_agents: Dict[str, AgentEngine] = {}
         self._router_engine: Optional[AgentEngine] = None
-    
-    async def initialize_router(self, router_config: Dict[str, Any]):
-        """初始化路由智能体"""
-        self._router_engine = AgentEngine(agent_id=self.router_agent_id)
-        await self._router_engine.build_agent(
-            agent_config=router_config,
-            sys_prompt="""你是一个智能任务路由助手。请分析用户问题，判断最适合处理的子智能体。
-可用的子智能体：
-{sub_agents_desc}
+        self._routing_prompt: str = ""
 
-请仅返回子智能体的 key，格式：{"selected_agent": "key"}
-""",
-            enable_tracing=False
+    def configure_router(
+        self,
+        router_config: Dict[str, Any],
+        sub_agents_map: Dict[str, Dict[str, Any]],
+        routing_prompt: str
+    ):
+        """配置路由智能体与子智能体映射"""
+        self._router_engine = AgentEngine(agent_id=router_config.get("id", 0))
+        self._routing_prompt = routing_prompt.format(
+            agents_desc="\n".join([
+                f"- {key}: {cfg.get('desc', '专业领域助手')}" 
+                for key, cfg in sub_agents_map.items()
+            ])
         )
-    
-    async def route_task(self, user_query: str, context: Optional[Dict] = None) -> Dict[str, Any]:
-        """
-        路由任务：选择子智能体并执行
-        :return: {selected_agent: str, result: Any, trace: List}
-        """
-        # 1. 路由决策
-        sub_agents_desc = "\n".join([
-            f"- {key}: {cfg.get('description', 'No description')}" 
-            for key, cfg in context.get('sub_agents_config', {}).items()
-        ]) if context else ""
         
-        router_prompt = f"""用户问题：{user_query}
-可用的子智能体：
-{sub_agents_desc}
+        # 预实例化子智能体引擎（延迟加载模型）
+        for key, cfg in sub_agents_map.items():
+            self._sub_agents[key] = AgentEngine(agent_id=cfg.get("id", 0))
+        
+        logger.info("MultiAgentRouter configured", agents=list(sub_agents_map.keys()))
 
-请返回选择的智能体 key（JSON 格式）："""
-        
+    async def route_task(self, user_query: str, session_id: str) -> Dict[str, Any]:
+        """意图路由：选择最佳子智能体"""
         if not self._router_engine:
-            raise RuntimeError("Router agent not initialized")
+            raise RuntimeError("Router not configured")
+
+        prompt = f"{self._routing_prompt}\n\n用户问题：{user_query}\n请仅返回选择的智能体 key（JSON 格式）：{{\"selected\": \"key\"}}"
         
-        route_result = await self._router_engine.run(user_msg=router_prompt)
-        selected_key = self._parse_router_response(route_result.get("response", ""))
-        
-        if selected_key not in self.sub_agents:
-            logger.warning("Invalid agent key selected", key=selected_key)
-            selected_key = list(self.sub_agents.keys())[0]  # fallback
-        
-        # 2. 执行子智能体
-        sub_engine = self.sub_agents[selected_key]
-        result = await sub_engine.run(
-            user_msg=user_query,
-            kb_context=context.get('kb_context') if context else None
-        )
-        
-        return {
-            "selected_agent": selected_key,
-            "result": result,
-            "trace": result.get("trace", [])
-        }
-    
-    def _parse_router_response(self, response: str) -> str:
-        """解析路由响应，提取 agent key"""
-        import json
-        import re
+        # 调用路由智能体
+        router_resp = await self._router_engine.run(user_msg=prompt)
         try:
-            # 尝试解析 JSON
-            match = re.search(r'\{[^}]+\}', response)
-            if match:
-                data = json.loads(match.group())
-                return data.get("selected_agent", "")
+            selected = json.loads(router_resp["response"]).get("selected", "default")
         except:
-            pass
-        # fallback: 提取第一个单词作为 key
-        return response.strip().split()[0] if response.strip() else ""
+            selected = "default"  # Fallback
+
+        if selected not in self._sub_agents:
+            logger.warning("Invalid route target, fallback to default", target=selected)
+            selected = list(self._sub_agents.keys())[0] if self._sub_agents else "default"
+            
+        return {"selected_agent": selected, "router_trace": router_resp.get("trace", [])}
+
+    async def execute_handoff_chain(
+        self,
+        chain: List[str],
+        initial_query: str,
+        session_id: str
+    ) -> Dict[str, Any]:
+        """顺序交接链：AgentA -> AgentB -> ... -> Final"""
+        if not chain:
+            raise ValueError("Handoff chain cannot be empty")
+
+        context = initial_query
+        execution_log = []
+
+        for i, agent_key in enumerate(chain):
+            if agent_key not in self._sub_agents:
+                logger.error("Agent not found in chain", key=agent_key)
+                continue
+
+            engine = self._sub_agents[agent_key]
+            # 构建交接提示
+            handoff_prompt = f"【上下文交接】\n{context}\n\n请基于上述内容继续处理当前任务。" if i > 0 else initial_query
+            
+            try:
+                result = await engine.run(user_msg=handoff_prompt)
+                context = result.get("response", "")
+                execution_log.append({
+                    "agent": agent_key,
+                    "step": i + 1,
+                    "output_len": len(context),
+                    "trace": result.get("trace", [])
+                })
+            except Exception as e:
+                logger.error(f"Handoff step {i} failed", agent=agent_key, error=str(e))
+                break
+
+        return {
+            "final_response": context,
+            "execution_log": execution_log,
+            "session_id": session_id
+        }
