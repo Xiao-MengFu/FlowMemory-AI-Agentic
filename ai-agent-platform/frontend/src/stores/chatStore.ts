@@ -23,7 +23,9 @@ export interface Branch {
 }
 
 export interface RecycleItem {
-  message: Message
+  id: string
+  userMessage: Message
+  assistantMessage: Message | null
   originalBranchId: string
   indexInBranch: number
   deletedAt: number
@@ -40,52 +42,68 @@ export interface OutlineNode {
 export const useChatStore = defineStore('chat', () => {
   const branches = ref<Map<string, Branch>>(new Map())
   const activeBranchId = ref('main')
+  const outlineNodes = ref<OutlineNode[]>([])
   const isStreaming = ref(false)
   const recycleBin = ref<RecycleItem[]>([])
-  // ✅ 修复：明确定义并导出大纲节点
-  const outlineNodes = ref<OutlineNode[]>([])
 
   const activeBranch = computed(() => branches.value.get(activeBranchId.value))
   const messages = computed(() => activeBranch.value?.messages || [])
-  const recoverableItems = computed(() => recycleBin.value)
-
   const branchVersionLabel = computed(() => {
     const b = activeBranch.value
     return b ? `${b.version}/${b.totalVersions}` : '1/1'
   })
+  const recoverableItems = computed(() => recycleBin.value)
 
   function addMessage(msg: Omit<Message, 'id'>): string {
     const branch = activeBranch.value
     if (!branch) throw new Error('No active branch')
     const newMsg = { ...msg, id: crypto.randomUUID() }
     branch.messages.push(newMsg)
-    computeOutlineNodes() // ✅ 同步更新大纲
+    computeOutlineNodes()
     return newMsg.id
   }
 
+  // 🔹 修复：接收字符串 ID
   function softDelete(msgId: string) {
     const branch = activeBranch.value
     if (!branch) return
     const idx = branch.messages.findIndex(m => m.id === msgId)
-    if (idx === -1) return
-    const removedMsg = branch.messages.splice(idx, 1)[0]
+    if (idx === -1 || branch.messages[idx].role !== 'user') return
+
+    const userMsg = branch.messages[idx]
+    const nextMsg = branch.messages[idx + 1]
+    const assistantMsg = nextMsg?.role === 'assistant' ? nextMsg : null
+
+    branch.messages.splice(idx, assistantMsg ? 2 : 1)
+
     recycleBin.value.push({
-      message: removedMsg,
+      id: crypto.randomUUID(),
+      userMessage: userMsg,
+      assistantMessage: assistantMsg,
       originalBranchId: branch.id,
       indexInBranch: idx,
       deletedAt: Date.now()
     })
-    computeOutlineNodes() // ✅ 同步更新大纲
+    computeOutlineNodes()
   }
 
-  function restoreFromRecycle(binIdx: number) {
+  function restoreFromRecycle(binId: string) {
+    const binIdx = recycleBin.value.findIndex(item => item.id === binId)
+    if (binIdx === -1) return
     const item = recycleBin.value[binIdx]
-    if (!item) return
     const branch = branches.value.get(item.originalBranchId)
-    if (!branch) return
-    branch.messages.splice(item.indexInBranch, 0, item.message)
+    
+    if (!branch) {
+      recycleBin.value.splice(binIdx, 1)
+      return
+    }
+    
+    branch.messages.splice(item.indexInBranch, 0, item.userMessage)
+    if (item.assistantMessage) {
+      branch.messages.splice(item.indexInBranch + 1, 0, item.assistantMessage)
+    }
     recycleBin.value.splice(binIdx, 1)
-    computeOutlineNodes() // ✅ 同步更新大纲
+    computeOutlineNodes()
   }
 
   async function forkAndResend(msgIndex: number, newPrompt: string) {
@@ -105,7 +123,7 @@ export const useChatStore = defineStore('chat', () => {
     branches.value.set(branch.id, { ...branch, totalVersions: newVer })
     branches.value.set(newId, forkBranch)
     activeBranchId.value = newId
-    computeOutlineNodes() // ✅ 同步更新大纲
+    computeOutlineNodes()
 
     isStreaming.value = true
     const assistantId = crypto.randomUUID()
@@ -115,23 +133,19 @@ export const useChatStore = defineStore('chat', () => {
       const formData = new FormData()
       formData.append('agent_id', '1')
       formData.append('message', newPrompt)
-      
       const response = await axios.post('/api/chat', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
         responseType: 'stream'
       })
-
       const reader = response.data.getReader()
       const decoder = new TextDecoder('utf-8')
       let buffer = ''
-
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
         buffer += decoder.decode(value, { stream: true })
         const lines = buffer.split('\n')
         buffer = lines.pop() || ''
-
         for (const line of lines) {
           if (!line.startsWith('data: ')) continue
           const dataStr = line.slice(6).trim()
@@ -150,47 +164,48 @@ export const useChatStore = defineStore('chat', () => {
       if (msg) msg.content += `\n\n⚠️ 生成失败: ${err.message}`
     } finally {
       isStreaming.value = false
-      computeOutlineNodes() // ✅ 同步更新大纲
+      computeOutlineNodes()
     }
   }
 
   function switchBranch(branchId: string) {
     if (branches.value.has(branchId)) {
       activeBranchId.value = branchId
-      computeOutlineNodes() // ✅ 同步更新大纲
+      computeOutlineNodes()
     }
   }
 
-  // ✅ 修复：计算大纲节点
   function computeOutlineNodes() {
     outlineNodes.value = messages.value.filter(m => m.role === 'user').map(m => ({
-      id: m.id,
-      summary: m.content.slice(0, 20) + (m.content.length > 20 ? '...' : ''),
-      anchor: `msg-${m.id}`,
-      level: 0,
-      timestamp: m.timestamp
+      id: m.id, summary: m.content.slice(0, 20) + (m.content.length > 20 ? '...' : ''),
+      anchor: `msg-${m.id}`, level: 0, timestamp: m.timestamp
     }))
   }
 
-  // ✅ 修复：滚动到指定消息
   function scrollToMessage(msgId: string) {
     const el = document.getElementById(`msg-${msgId}`)
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 
-  if (branches.value.size === 0) {
-    branches.value.set('main', {
-      id: 'main', name: '主对话', parentBranchId: null, divergeAtIndex: null,
-      version: 1, totalVersions: 1, messages: [], createdAt: Date.now()
-    })
-    computeOutlineNodes()
+  // 🔹 核心修复：定义并导出 initDefaultBranch
+  function initDefaultBranch() {
+    if (branches.value.size === 0) {
+      branches.value.set('main', {
+        id: 'main', name: '主对话', parentBranchId: null, divergeAtIndex: null,
+        version: 1, totalVersions: 1, messages: [], createdAt: Date.now()
+      })
+      activeBranchId.value = 'main'
+      computeOutlineNodes()
+    }
   }
 
-  // ✅ 关键：确保所有响应式变量和函数都在 return 中导出
+  initDefaultBranch() // 初始化调用
+
+  // 🔹 核心修复：确保所有方法都在 return 中
   return {
     branches, activeBranchId, isStreaming, recycleBin, recoverableItems, outlineNodes,
     activeBranch, messages, branchVersionLabel,
     addMessage, softDelete, restoreFromRecycle, forkAndResend, switchBranch,
-    computeOutlineNodes, scrollToMessage
+    computeOutlineNodes, scrollToMessage, initDefaultBranch // <--- 确保这里包含 initDefaultBranch
   }
 })

@@ -1,11 +1,10 @@
-<!-- frontend/src/components/chat/ChatCanvas.vue -->
 <script setup lang="ts">
 import { useChatStore } from '@/stores/chatStore'
 import ConversationOutline from './ConversationOutline.vue'
 import MessageItem from './MessageItem.vue'
 import InputArea from './InputArea.vue'
-import { nextTick, ref, watch, computed } from 'vue'
 import RecycleBinDrawer from './RecycleBinDrawer.vue'
+import { nextTick, ref, watch, computed } from 'vue'
 import { NButton, NIcon } from 'naive-ui'
 import { TrashOutline } from '@vicons/ionicons5'
 
@@ -37,9 +36,7 @@ watch(() => chatStore.isStreaming, (newVal) => {
 <template>
   <div class="chat-canvas">
     <header class="canvas-header">
-      <div class="header-left">
-        <span class="brand-title">AI Agent 对话</span>
-      </div>
+      <span class="brand-title">AI Agent 对话</span>
     </header>
 
     <main class="canvas-main" ref="messageListRef">
@@ -57,61 +54,34 @@ watch(() => chatStore.isStreaming, (newVal) => {
     </main>
 
     <footer class="canvas-footer">
+      <!-- 🔹 左下角回收站按钮：确保 pointer-events 正常 -->
       <div class="footer-toolbar">
-        <n-button text size="small" @click="showRecycleBin = true" title="回收站">
-          <template #icon><n-icon><TrashOutline /></n-icon></template> 回收站
+        <n-button text size="small" @click="showRecycleBin = true" class="recycle-btn-left" style="pointer-events: auto;">
+          <template #icon><n-icon><TrashOutline /></n-icon></template>
+          回收站
         </n-button>
       </div>
       <InputArea />
     </footer>
 
     <ConversationOutline />
+    <!-- 🔹 正确绑定 v-model:show -->
     <RecycleBinDrawer v-model:show="showRecycleBin" />
   </div>
-
-    <!-- 🔹 独立回收站悬浮按钮 -->
-    <div class="recycle-fab" @click="showRecycleBin = true">
-      <NIcon size="20" :component="TrashOutline" />
-      <span>回收站</span>
-    </div>
 </template>
 
 <style scoped>
 .chat-canvas { display: flex; flex-direction: column; height: 100%; width: 100%; background: #18181c; position: relative; }
 .canvas-header { height: 48px; flex-shrink: 0; z-index: 10; display: flex; align-items: center; padding: 0 16px; border-bottom: 1px solid #333; background: #1c1c20; }
 .brand-title { font-size: 15px; font-weight: 600; color: #eee; }
-
-/* ✅ 增加右侧 padding-right: 260px，给大纲留位置 */
 .canvas-main { flex: 1; overflow-y: auto; padding: 20px 260px 20px 20px; scroll-behavior: smooth; }
-
 .message-list { max-width: 800px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; padding-bottom: 20px; }
-.canvas-footer { flex-shrink: 0; z-index: 10; background: rgba(24, 24, 24, 0.95); min-height: 80px; border-top: 1px solid #333; }
-.canvas-main::-webkit-scrollbar { width: 6px; } .canvas-main::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
-.footer-toolbar { display: flex; justify-content: flex-end; padding: 4px 16px; background: rgba(24, 24, 24, 0.5); border-bottom: 1px solid #333; }
-.recycle-fab {
-  position: fixed;
-  bottom: 24px;
-  right: 24px;
-  width: 56px;
-  height: 56px;
-  background: #2a2a2d;
-  border: 1px solid #444;
-  border-radius: 50%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  color: #888;
-  font-size: 10px;
-  gap: 2px;
-  cursor: pointer;
-  z-index: 100; /* 最高层级 */
-  transition: all 0.2s;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-}
-.recycle-fab:hover {
-  background: #333;
-  color: #fff;
-  transform: translateY(-2px);
-}
+.canvas-footer { flex-shrink: 0; z-index: 10; background: rgba(24, 24, 24, 0.95); border-top: 1px solid #333; }
+.canvas-main::-webkit-scrollbar { width: 6px; } 
+.canvas-main::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
+
+/* 左下角工具栏 */
+.footer-toolbar { display: flex; justify-content: flex-start; padding: 6px 16px; background: rgba(24, 24, 24, 0.5); border-bottom: 1px solid #333; }
+.recycle-btn-left { color: #888; transition: color 0.2s; }
+.recycle-btn-left:hover { color: #ff4d4f; }
 </style>
