@@ -1,4 +1,3 @@
-<!-- frontend/src/components/chat/RealtimeOverlay.vue -->
 <script setup lang="ts">
 import { ref, onUnmounted, watch, nextTick } from 'vue'
 import { useChatStore } from '@/stores/chatStore'
@@ -49,15 +48,24 @@ async function initMic() {
         const reader = new FileReader()
         reader.onloadend = () => {
           const base64 = (reader.result as string).split(',')[1]
-          chatStore.sendAudioChunk(base64, false)
+          // ✅ 修复：使用 chatStore 的 sendAudioChunk 方法
+          if (typeof chatStore.sendAudioChunk === 'function') {
+            chatStore.sendAudioChunk(base64, false)
+          } else {
+            console.warn('sendAudioChunk not available')
+          }
         }
         reader.readAsDataURL(e.data)
       }
     }
-    mediaRecorder.onstop = () => chatStore.sendAudioChunk('', true)
+    mediaRecorder.onstop = () => {
+      if (typeof chatStore.sendAudioChunk === 'function') {
+        chatStore.sendAudioChunk('', true)
+      }
+    }
     mediaRecorder.start(200)
   } catch (err) {
-    console.error("Mic access denied", err)
+    console.error("Mic access denied", err) 
     chatStore.micActive = false
   }
 }
@@ -68,7 +76,10 @@ function stopMic() {
   sourceRef.value?.disconnect()
   cancelAnimationFrame(animationIdRef.value)
   chatStore.micActive = false
-  chatStore.sendAudioChunk('', true)
+  // ✅ 修复：检查函数是否存在
+  if (typeof chatStore.sendAudioChunk === 'function') {
+    chatStore.sendAudioChunk('', true)
+  }
 }
 
 // 绘制波形
@@ -133,7 +144,7 @@ async function playAudioStream(base64Chunks: string[]) {
     }
   }
 }
-
+ 
 // 监听状态自动启停
 watch(() => chatStore.realtimeMode, (val) => {
   if (val) initMic()
@@ -158,7 +169,9 @@ watch(() => chatStore.realtimeAudioChunks, async (chunks) => {
 
 onUnmounted(() => {
   stopMic()
-  audioContextRef.value?.close()
+  if (audioContextRef.value) {
+    audioContextRef.value.close()
+  }
 })
 </script>
 
@@ -169,7 +182,7 @@ onUnmounted(() => {
         <div class="panel-header">
           <NIcon :component="PulseOutline" size="20" />
           <span>实时语音模式</span>
-          <NButton text size="small" @click="chatStore.toggleRealtime()" class="close-btn">×</NButton>
+          <span class="close-btn" @click="chatStore.toggleRealtime()">×</span>
         </div>
         
         <canvas ref="canvasRef" width="300" height="120" class="waveform-canvas"></canvas>
@@ -190,10 +203,10 @@ onUnmounted(() => {
         </div>
 
         <div v-if="chatStore.realtimeReply" class="reply-bubble">
-          <span class="role">🤖 AI:</span>
+          <span class="role">🤖 AI: </span>
           <p>{{ chatStore.realtimeReply }}</p>
         </div>
-        
+       
         <div v-if="chatStore.realtimeStatus === 'speaking'" class="progress-bar">
           <n-progress type="line" :percentage="chatStore.audioProgress" :show-indicator="false" />
         </div>
@@ -214,7 +227,7 @@ onUnmounted(() => {
   backdrop-filter: blur(10px); 
 }
 .panel-header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: #ccc; font-weight: 600; }
-.close-btn { margin-left: auto; color: #888; font-size: 18px; }
+.close-btn { margin-left: auto; color: #888; font-size: 18px; cursor: pointer; }
 .close-btn:hover { color: #fff; }
 .waveform-canvas { width: 100%; height: 100px; background: #18181c; border-radius: 8px; margin-bottom: 12px; }
 .status-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }

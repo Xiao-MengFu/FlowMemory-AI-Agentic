@@ -8,21 +8,18 @@ class BaseMemoryAdapter(ABC):
     
     @abstractmethod
     async def get_context(self, agent_id: int, query: str = None, history: List[Dict] = None, **kwargs) -> List[Dict[str, Any]]:
-        """获取记忆上下文"""
         pass
 
     @abstractmethod
     async def store_fragment(self, agent_id: int, content: str, metadata: Dict[str, Any]):
-        """存储记忆片段"""
         pass
 
     @abstractmethod
     async def compress_history(self, agent_id: int, history: List[Dict]) -> str:
-        """压缩历史记忆"""
         pass
 
 class MemoryFactory:
-    """记忆工厂：根据策略名称实例化对应的适配器"""
+    """记忆工厂：根据策略动态实例化适配器"""
     
     @staticmethod
     def create(strategy: str, config: Dict[str, Any]) -> BaseMemoryAdapter:
@@ -31,19 +28,10 @@ class MemoryFactory:
         from backend.services.memory.compressed import CompressedMemory
         
         if strategy == MemoryStrategy.RING_BUFFER.value:
-            return RingBufferMemory(window_size=config.get('window_size', 5))
-        
+            return RingBufferMemory(window_size=config.get("window_size", 5))
         elif strategy == MemoryStrategy.LONG_TERM.value:
-            return LongTermMemory(
-                embed_model_id=config.get('embed_model_id'),
-                threshold=config.get('retrieval_threshold', 0.65)
-            )
-        
+            return LongTermMemory(config=config)
         elif strategy == MemoryStrategy.COMPRESSED.value:
-            return CompressedMemory(
-                llm_model_id=config.get('llm_model_id'),
-                max_history_len=config.get('max_history_len', 2000)
-            )
-            
+            return CompressedMemory(config=config)
         else:
             raise ValueError(f"Unknown memory strategy: {strategy}")

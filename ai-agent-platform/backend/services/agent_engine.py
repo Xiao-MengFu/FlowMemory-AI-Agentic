@@ -2,7 +2,7 @@
 import uuid
 import json
 import time
-from typing import Dict, List, Optional, Any, AsyncGenerator
+from typing import Dict, List, Optional, Any
 from agentscope.agent import ReActAgent
 from agentscope.message import Msg
 from agentscope.tool import Toolkit
@@ -14,7 +14,7 @@ from backend.services.memory.base import MemoryFactory, BaseMemoryAdapter
 from backend.services.tracing.tracer import ExecutionTracer, StepContext, TokenCounter
 
 class AgentEngine:
-    """AgentScope 引擎封装层：支持流式、多策略记忆、动态工具与全链路追踪"""
+    """AgentScope 引擎封装层：集成记忆策略、工具链、执行追踪与流式控制"""
 
     def __init__(self, agent_id: int, session_id: str = None):
         self.agent_id = agent_id
@@ -30,66 +30,48 @@ class AgentEngine:
         agent_config: Dict[str, Any],
         sys_prompt: str,
         tool_names: List[str] = None,
-        mcp_servers: List[Dict] = None,
         memory_strategy: str = MemoryStrategy.RING_BUFFER.value,
         enable_tracing: bool = False,
         history: List[Dict] = None
     ) -> ReActAgent:
-        """构建智能体实例"""
-        # 1. 初始化追踪器
+        """构建并配置 ReAct 智能体"""
         self._tracer = ExecutionTracer(session_id=self.session_id, agent_id=self.agent_id, enabled=enable_tracing)
-
-        # 2. 动态加载记忆策略
+        
         try:
-            strategy_config = {
-                "window_size": 5,
-                "embed_model_id": agent_config.get("embed_model_id"),
-                "llm_model_id": agent_config.get("model_id"),
-                "retrieval_threshold": 0.65
-            }
-            self._memory = MemoryFactory.create(strategy=memory_strategy, config=strategy_config)
+            mem_config = {"window_size": 5, "embed_model_id": agent_config.get("embed_model_id"), "llm_model_id": agent_config.get("model_id")}
+            self._memory = MemoryFactory.create(memory_strategy, config=mem_config)
         except Exception as e:
-            logger.error(f"Memory init failed, fallback to RingBuffer", error=str(e))
+            logger.warning(f"Memory init failed, fallback to RingBuffer", error=str(e))
             self._memory = MemoryFactory.create(MemoryStrategy.RING_BUFFER.value, {"window_size": 5})
 
-        # 3. 加载模型配置
         model_id = agent_config.get("model_id")
         if not model_id: raise ValueError("model_id is required")
         model_cfg = await self._config_cache.get_model_by_id(model_id)
         if not model_cfg: raise ValueError(f"Model config not found: {model_id}")
 
-        # 4. 初始化 Token 计数器
         if enable_tracing:
             self._token_counter = TokenCounter(model_name=model_cfg["model_name"], agent_id=self.agent_id)
 
-        # 5. 准备 AgentScope 模型配置
         as_model_config = {
             "config_name": model_cfg["name"],
             "model_type": "openai_chat",
             "model_name": model_cfg["model_name"],
             "api_key": model_cfg["api_key"],
             "base_url": model_cfg["base_url"].rstrip("/"),
-            "stream": True, # 🔥 开启底层模型的流式支持
+            "stream": True,
             **model_cfg.get("hyperparams", {})
         }
 
-        # 6. 注册工具
         toolkit = Toolkit()
         if tool_names:
             for tool_name in tool_names:
-                tool_meta = tool_registry.get_tool(tool_name)
-                if tool_meta:
-                    # AgentScope 需要标准的 Tool 包装
-                    from backend.services.tool_registry import tool_registry as TR
-                    # 这里需要适配为 AgentScope 的 Tool 格式，或者直接使用 toolkit.register_tool_function
+                meta = tool_registry.get_tool(tool_name)
+                if meta:
                     toolkit.register_tool_function(
-                        TR._functions[tool_name], # 直接取函数对象
-                        name=tool_name,
-                        description=tool_meta["description"],
-                        parameters=tool_meta["parameters"]
+                        tool_registry.execute, name=tool_name,
+                        description=meta["description"], parameters=meta["parameters"]
                     )
 
-        # 7. 构建 AgentScope ReAct 智能体
         self._agent = ReActAgent(
             name=agent_config.get("name", "Agent"),
             sys_prompt=sys_prompt,
@@ -98,59 +80,40 @@ class AgentEngine:
             memory=True,
             max_retries=2
         )
-
-        logger.info(f"Agent built: id={self.agent_id}, memory={memory_strategy}")
+        logger.info(f"AgentEngine built: strategy={memory_strategy}, tracing={enable_tracing}")
         return self._agent
 
-    async def run(self, user_msg: str, files: List[str] = None, kb_context: str = None) -> Dict[str, Any]:
-        """执行推理并返回结果"""
+    async def run(self, user_msg: str, kb_context: str = None) -> Dict[str, Any]:
+        """执行推理流"""
         if not self._agent: raise RuntimeError("Agent not built")
 
-        content = user_msg
-        if kb_context:
-            content = f"{kb_context}\n\nUser: {user_msg}"
-
         try:
-            # 1. 获取带记忆增强的上下文
-            # 注意：这里我们简化处理，将 history 传入 memory adapter
-            # 实际 ReActAgent 内部管理 memory，这里用于注入额外上下文
-            history = self._agent.memory.get_memory() if hasattr(self._agent, 'memory') else []
+            # 1. 获取增强记忆上下文
+            history = self._agent.memory.get_memory() if hasattr(self._agent, "memory") else []
+            memory_context = await self._memory.get_context(self.agent_id, query=user_msg, history=history)
             
-            # 获取增强后的消息列表
-            enhanced_msgs = await self._memory.get_context(self.agent_id, query=user_msg, history=history)
+            # 2. 注入 RAG/记忆 到 System Prompt (AgentScope 支持运行时追加)
+            extra_sys = ""
+            if memory_context:
+                extra_sys += "\n" + "\n".join([m["content"] for m in memory_context if m["role"] == "system"])
+            if kb_context:
+                extra_sys += f"\n{kb_context}"
             
-            # 2. 注入知识库增强
-            for msg in enhanced_msgs:
-                if msg.get("role") == "system" and kb_context:
-                    msg["content"] += f"\n{kb_context}"
+            if extra_sys.strip():
+                self._agent.sys_prompt += extra_sys
 
-            # 3. 构造用户消息
-            user_content = [{"type": "text", "text": content}]
-            user_msg_obj = Msg(name="user", content=user_content, role="user")
-
-            # 4. 记录开始
-            start_time = time.time()
-            if self._token_counter:
-                input_tokens = await self._token_counter.count([{"role": "user", "content": content}])
-            else:
-                input_tokens = {"total_tokens": 0}
-
-            # 5. 调用 AgentScope 回复 (ReAct 循环内部处理流式，对外阻塞返回完整 Msg)
-            # 为了实现前端流式体验，我们记录工具调用步骤，并在最后流式输出文本
-            with StepContext(self._tracer, self._tracer.step_index + 1, "react_execution", {"input": user_msg}) as ctx:
-                response = await self._agent(user_msg_obj)
+            msg = Msg(name="user", content=user_msg, role="user")
+            
+            with StepContext(self._tracer, self._tracer.step_index + 1, "react_execution", {"input_len": len(user_msg)}) as ctx:
+                start = time.time()
+                response = await self._agent(msg)
+                duration = int((time.time() - start) * 1000)
                 
-                # 提取回复内容
-                res_content = response.content
-                if isinstance(res_content, list):
-                    # 提取第一个文本块
-                    text_blocks = [b for b in res_content if isinstance(b, dict) and b.get("type") == "text"]
-                    res_content = text_blocks[0].get("text", "") if text_blocks else str(res_content)
-                
-                duration = int((time.time() - start_time) * 1000)
+                res_content = response.content if hasattr(response, "content") else str(response)
                 
                 # Token 统计
                 if self._token_counter:
+                    input_tokens = await self._token_counter.count([{"role": "user", "content": user_msg}])
                     output_tokens = await self._token_counter.count([{"role": "assistant", "content": res_content}])
                     total_usage = {
                         "prompt_tokens": input_tokens.get("total_tokens", 0),
@@ -162,26 +125,18 @@ class AgentEngine:
                     total_usage = {"total_tokens": 0}
 
                 ctx.token_usage = total_usage
-                ctx.output_data = {"output_len": len(res_content), "latency": duration}
+                ctx.output_data = {"output_len": len(res_content), "latency_ms": duration}
 
-                # 6. 存储记忆
-                if self._memory:
-                    await self._memory.store_fragment(self.agent_id, content, {"type": "user_query", "is_important": False})
-                    if len(res_content) > 20:
-                        await self._memory.store_fragment(self.agent_id, res_content, {"type": "assistant_reply", "is_important": True})
+                # 存储关键记忆片段
+                await self._memory.store_fragment(self.agent_id, user_msg, {"type": "user_query"})
+                await self._memory.store_fragment(self.agent_id, res_content, {"type": "assistant_reply"})
 
-                # 7. 刷盘 Trace
                 if self._tracer.enabled:
                     await self._tracer.flush()
 
-                return {
-                    "response": res_content,
-                    "session_id": self.session_id,
-                    "token_usage": total_usage,
-                    "trace_enabled": self._tracer.enabled
-                }
+                return {"response": res_content, "session_id": self.session_id, "token_usage": total_usage, "trace_enabled": self._tracer.enabled}
 
         except Exception as e:
-            logger.error(f"Agent run failed", error=str(e))
+            logger.error("Agent execution failed", error=str(e))
             if self._tracer: await self._tracer.flush()
             raise

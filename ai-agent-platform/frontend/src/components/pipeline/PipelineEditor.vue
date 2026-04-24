@@ -10,6 +10,7 @@ import NodeConfigDrawer from './NodeConfigDrawer.vue'
 const message = useMessage()
 const { project, addNodes, addEdges, findNode } = useVueFlow()
 
+// 初始化时添加示例节点
 const nodes = ref<Node[]>([
   { 
     id: 'input-1', 
@@ -114,8 +115,20 @@ const runPipeline = async () => {
   <div class="pipeline-container">
     <div class="sidebar">
       <h3>节点库</h3>
-      <div class="node-item" draggable="true" @dragstart="onDragStart($event, 'agent', '🤖 AI 智能体')">🤖 AI 智能体</div>
-      <div class="node-item" draggable="true" @dragstart="onDragStart($event, 'tool', '🛠️ 工具调用')">🛠️ 工具调用</div>
+      <div 
+        class="node-item"
+        draggable
+        @dragstart="(e) => onDragStart(e, 'agent', '🤖 AI 智能体')"
+      >
+        🤖 AI 智能体
+      </div>
+      <div 
+        class="node-item"
+        draggable
+        @dragstart="(e) => onDragStart(e, 'tool', '🛠️ 工具调用')"
+      >
+        🛠️ 工具调用
+      </div>
       
       <div class="actions">
         <n-button type="primary" block :loading="isRunning" @click="runPipeline">🚀 执行工作流</n-button>
@@ -140,7 +153,7 @@ const runPipeline = async () => {
         <Controls />
       </VueFlow>
     </div>
-    
+
     <!-- 挂载配置抽屉 -->
     <NodeConfigDrawer 
       v-model:show="showConfigDrawer" 

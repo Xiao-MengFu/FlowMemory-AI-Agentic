@@ -21,18 +21,12 @@ async def stream_chat(
     agent_id: int = Form(..., description="智能体 ID"),
     message: str = Form("", description="用户文本输入"),
     files: List[UploadFile] = File(default=[], description="多模态附件"),
-    kb_id: Optional[int] = Form(None, description="知识库 ID (用于 RAG 检索)"),
+    kb_id: Optional[int] = Form(None, description="知识库 ID"),
     memory_strategy: str = Form("ring_buffer", description="记忆策略"),
-    ring_buffer_size: int = Form(5, description="环形缓冲窗口大小"),
     enable_tracing: bool = Form(False, description="是否开启执行追踪"),
     db: AsyncSession = Depends(get_db)
 ):
-    """
-    接收表单/文件，构建多模态消息，注入 RAG 上下文与记忆策略，
-    通过 AgentScope ReActAgent 推理，并严格遵循 text/event-stream 协议流式返回
-    """
     try:
-        # 1. 获取智能体配置
         result = await db.execute(select(AgentConfig).where(AgentConfig.id == agent_id))
         agent = result.scalar_one_or_none()
         if not agent:
@@ -42,81 +36,58 @@ async def stream_chat(
         sys_prompt = config.get("sys_prompt", "You are a helpful assistant.")
         tool_names = config.get("tool_names", [])
 
-        # 2. 处理多模态输入 -> 构建 content blocks
+        # 处理多模态 -> 提取纯文本用于 RAG/记忆
         content_blocks = await MultimodalProcessor.process_uploads(files, message)
-        # 提取纯文本用于 RAG 检索与记忆系统
         user_text = message or " ".join([b.get("text", "") for b in content_blocks if b.get("type") == "text"])
 
-        # 3. RAG 上下文注入 (可选)
+        # RAG 上下文注入
         rag_context = ""
         if kb_id:
-            kb_result = await db.execute(select(KBModel).where(KBModel.id == kb_id))
-            kb_cfg = kb_result.scalar_one_or_none()
+            kb_res = await db.execute(select(KBModel).where(KBModel.id == kb_id))
+            kb_cfg = kb_res.scalar_one_or_none()
             if kb_cfg:
                 kb_results = await RAGService.search(
-                    kb_id=str(kb_cfg.id),
-                    query=user_text,
-                    top_k=kb_cfg.top_k,
-                    threshold=kb_cfg.threshold,
-                    rerank_model_id=kb_cfg.rerank_model_id,
-                    enable_rerank=True
+                    kb_id=str(kb_cfg.id), query=user_text, top_k=kb_cfg.top_k, 
+                    threshold=kb_cfg.threshold, rerank_model_id=kb_cfg.rerank_model_id, enable_rerank=True
                 )
                 if kb_results:
                     citations = [f"[{i+1}] {r['content']}" for i, r in enumerate(kb_results)]
-                    rag_context = "【知识库参考】\n" + "\n".join(citations) + "\n\n请基于以上资料回答，并在句末标注引用如 [1]。"
+                    rag_context = "【知识库参考】\n" + "\n".join(citations) + "\n\n请基于资料回答，并在句末标注引用。"
 
-        # 4. 初始化 AgentEngine & 构建智能体
+        # 初始化引擎
         session_id = str(uuid.uuid4())[:8]
         engine = AgentEngine(agent_id=agent_id, session_id=session_id)
-
-        # 构建带记忆策略与工具链的 ReAct 智能体
         await engine.build_agent(
-            agent_config=config,
-            sys_prompt=sys_prompt,
-            tool_names=tool_names,
-            memory_strategy=memory_strategy,
-            enable_tracing=enable_tracing,
-            history=[]  # AgentScope ReAct 内部已维护 WorkingMemory，此处可后续接入 LongTerm
+            agent_config=config, sys_prompt=sys_prompt, tool_names=tool_names,
+            memory_strategy=memory_strategy, enable_tracing=enable_tracing
         )
 
-        # 5. 定义 SSE 流生成器
         async def event_generator():
-            yield f" {json.dumps({'type': 'session_start', 'session_id': session_id}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'session_start', 'session_id': session_id}, ensure_ascii=False)}\n\n"
             try:
-                # 调用 AgentEngine 执行推理
-                result = await engine.run(user_msg=user_text, files=None, kb_context=rag_context)
-                response_text = result.get("response", "")
-
-                # AgentScope v1.0 ReAct 默认阻塞，此处将完整响应按段落拆分模拟流式推送
-                # 实际生产可替换为真正的 stream=True 逐 Token 推送
-                chunks = [response_text[i:i+15] for i in range(0, len(response_text), 15)]
-                for chunk in chunks:
-                    yield f" {json.dumps({'type': 'token', 'content': chunk}, ensure_ascii=False)}\n\n"
-
-                # 附加 RAG 引用标记（前端可据此高亮溯源）
+                result_data = await engine.run(user_msg=user_text, kb_context=rag_context)
+                response_text = result_data.get("response", "")
+                
+                # 分块模拟流式推送 (生产可替换为 AgentScope 原生 Stream 钩子)
+                for i in range(0, len(response_text), 12):
+                    chunk = response_text[i:i+12]
+                    yield f"data: {json.dumps({'type': 'token', 'content': chunk}, ensure_ascii=False)}\n\n"
+                
                 if rag_context:
                     yield f"data: {json.dumps({'type': 'citation', 'data': {'kb_id': kb_id}}, ensure_ascii=False)}\n\n"
-
-                yield f" {json.dumps({'type': 'session_end', 'finish_reason': 'stop', 'trace_enabled': enable_tracing}, ensure_ascii=False)}\n\n"
-
+                if enable_tracing:
+                    yield f"data: {json.dumps({'type': 'trace_ready', 'session_id': session_id}, ensure_ascii=False)}\n\n"
+                    
+                yield f"data: {json.dumps({'type': 'done', 'token_usage': result_data.get('token_usage')}, ensure_ascii=False)}\n\n"
             except Exception as e:
                 logger.error("Agent execution failed", error=str(e), traceback=traceback.format_exc())
-                yield f"data: {json.dumps({'type': 'error', 'message': f'智能体执行异常: {str(e)}'}, ensure_ascii=False)}\n\n"
-            finally:
-                yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps({'type': 'error', 'message': f'执行异常: {str(e)}'}, ensure_ascii=False)}\n\n"
 
         return StreamingResponse(
-            event_generator(),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "Connection": "keep-alive",
-                "X-Accel-Buffering": "no"  # 禁用 Nginx 缓冲
-            }
+            event_generator(), media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
         )
-
-    except HTTPException:
-        raise
+    except HTTPException: raise
     except Exception as e:
-        logger.error("Chat request initialization failed", agent_id=agent_id, error=str(e))
-        raise HTTPException(status_code=500, detail={"field": "chat", "suggestion": "对话请求初始化失败"})
+        logger.error("Chat init failed", error=str(e))
+        raise HTTPException(status_code=500, detail={"field": "chat", "suggestion": "请求初始化失败"})
