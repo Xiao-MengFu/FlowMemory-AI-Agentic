@@ -1,3 +1,4 @@
+<!-- frontend/src/components/chat/InputArea.vue -->
 <script setup lang="ts">
 import { ref, nextTick } from 'vue'
 import { useChatStore } from '@/stores/chatStore'
@@ -17,7 +18,6 @@ const handleFileSelect = (event: Event) => {
   const input = event.target as HTMLInputElement
   if (input.files?.length) attachedFiles.value = Array.from(input.files)
 }
-
 const removeFile = (idx: number) => attachedFiles.value.splice(idx, 1)
 const triggerFileSelect = () => fileInputRef.value?.click()
 
@@ -25,29 +25,21 @@ const handleSend = async () => {
   if ((!inputValue.value.trim() && attachedFiles.value.length === 0) || isSending.value || chatStore.isStreaming) return
 
   const content = inputValue.value.trim()
-  isSending.value = true // 🔹 锁定状态
-
+  isSending.value = true
   try {
-    chatStore.addMessage({
-      role: 'user', content, files: attachedFiles.value.map(f => f.name), timestamp: Date.now()
-    })
+    // 🔹 直接调用 Store 的真实 SSE 流式方法
+    await chatStore.sendMessage(content, attachedFiles.value.length > 0 ? attachedFiles.value : undefined)
     
     inputValue.value = ''
     attachedFiles.value = []
     if (fileInputRef.value) fileInputRef.value.value = ''
-    
     await nextTick()
     const textarea = inputRef.value?.$el?.querySelector('textarea')
     if (textarea) textarea.style.height = 'auto'
-
-    // 模拟回复 (后续替换为真实 API)
-    setTimeout(() => {
-      chatStore.addMessage({ role: 'assistant', content: `✅ 收到：${content}`, timestamp: Date.now() })
-    }, 800)
-  } catch (err) {
-    message.error('发送失败')
+  } catch (err: any) {
+    message.error('发送失败: ' + (err.message || '未知错误'))
   } finally {
-    isSending.value = false // 🔹 关键：无论成功失败必重置，防止按钮图标消失
+    isSending.value = false
   }
 }
 
@@ -59,7 +51,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
 <template>
   <div class="input-area">
     <div class="input-container">
-      <input type="file" ref="fileInputRef" class="hidden-file-input" multiple @change="handleFileSelect" />
+      <input ref="fileInputRef" type="file" multiple class="hidden-file-input" @change="handleFileSelect" accept=".txt,.md,.pdf,.png,.jpg,.jpeg,.webp" />
       
       <NButton text size="large" @click="triggerFileSelect" class="upload-btn" title="上传附件">
         <template #icon><NIcon><AttachOutline /></NIcon></template>
@@ -83,7 +75,6 @@ const handleKeyDown = (e: KeyboardEvent) => {
         :disabled="chatStore.isStreaming"
       />
       
-      <!-- 🔹 修复：明确分离 loading 状态与图标渲染，防止 Naive UI 插槽缓存 bug -->
       <NButton
         type="primary"
         circle
@@ -93,9 +84,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
         @click="handleSend"
         class="send-btn"
       >
-        <template #icon>
-          <NIcon><Send /></NIcon>
-        </template>
+        <template #icon><NIcon><Send /></NIcon></template>
       </NButton>
     </div>
   </div>

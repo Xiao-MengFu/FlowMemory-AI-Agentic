@@ -1,14 +1,13 @@
+# backend/services/memory/base.py
 from abc import ABC, abstractmethod
 from typing import List, Optional, Dict, Any
 from backend.models.schemas import MemoryStrategy
 
 class BaseMemoryAdapter(ABC):
-    """
-    记忆适配器抽象基类
-    定义记忆系统的统一接口，支持 RingBuffer, LongTerm, Compressed 等策略
-    """
+    """记忆适配器抽象基类"""
+    
     @abstractmethod
-    async def get_context(self, agent_id: int, query: str = None, **kwargs) -> List[Dict[str, Any]]:
+    async def get_context(self, agent_id: int, query: str = None, history: List[Dict] = None, **kwargs) -> List[Dict[str, Any]]:
         """获取记忆上下文"""
         pass
 
@@ -19,25 +18,32 @@ class BaseMemoryAdapter(ABC):
 
     @abstractmethod
     async def compress_history(self, agent_id: int, history: List[Dict]) -> str:
-        """压缩历史记忆（针对 Compressed 策略）"""
+        """压缩历史记忆"""
         pass
 
 class MemoryFactory:
     """记忆工厂：根据策略名称实例化对应的适配器"""
+    
     @staticmethod
     def create(strategy: str, config: Dict[str, Any]) -> BaseMemoryAdapter:
         from backend.services.memory.ring_buffer import RingBufferMemory
-        # 后续可扩展 LongTermMemory 和 CompressedMemory
+        from backend.services.memory.long_term import LongTermMemory
+        from backend.services.memory.compressed import CompressedMemory
         
         if strategy == MemoryStrategy.RING_BUFFER.value:
-            return RingBufferMemory(
-                window_size=config.get('window_size', 5)
-            )
+            return RingBufferMemory(window_size=config.get('window_size', 5))
+        
         elif strategy == MemoryStrategy.LONG_TERM.value:
-            # Placeholder for future implementation
-            raise NotImplementedError("LongTermMemory not implemented in Phase 4")
+            return LongTermMemory(
+                embed_model_id=config.get('embed_model_id'),
+                threshold=config.get('retrieval_threshold', 0.65)
+            )
+        
         elif strategy == MemoryStrategy.COMPRESSED.value:
-            # Placeholder for future implementation
-            raise NotImplementedError("CompressedMemory not implemented in Phase 4")
+            return CompressedMemory(
+                llm_model_id=config.get('llm_model_id'),
+                max_history_len=config.get('max_history_len', 2000)
+            )
+            
         else:
             raise ValueError(f"Unknown memory strategy: {strategy}")
