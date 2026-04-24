@@ -1,14 +1,18 @@
 # backend/api/endpoints/realtime.py
+import json
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from backend.services.realtime.session_manager import RealtimeSessionManager
 from backend.core.logger import logger
-import json
 
 router = APIRouter(prefix="/ws", tags=["实时智能体"])
 session_manager = RealtimeSessionManager()
 
 @router.websocket("/realtime")
 async def realtime_endpoint(websocket: WebSocket):
+    """
+    WebSocket 实时语音对话路由
+    支持命令: init, audio_chunk, text_fallback, interrupt, ping
+    """
     await websocket.accept()
     session_id = None
     
@@ -29,44 +33,53 @@ async def realtime_endpoint(websocket: WebSocket):
 
             elif cmd == "audio_chunk" and session_id:
                 session = await session_manager.get_session(session_id)
-                if session:
-                    response = await session.process_audio_chunk(
-                        audio_b64=payload.get("audio_base64", ""),
-                        is_final=payload.get("is_final", False)
-                    )
+                if not session:
+                    await websocket.send_json({"cmd": "error", "message": "Session expired"})
+                    continue
+
+                response = await session.process_audio_chunk(
+                    audio_b64=payload.get("audio_base64", ""),
+                    is_final=payload.get("is_final", False)
+                )
+
+                # 处理 ASR 中间结果
+                if response.get("status") == "partial_transcript":
+                    await websocket.send_json({
+                        "cmd": "partial",
+                        "text": response.get("text", "")
+                    })
+                    continue
+
+                # 处理完整回复 + TTS 音频流
+                if response.get("status") == "success":
+                    # 1. 先发送文本回复
+                    await websocket.send_json({
+                        "cmd": "response",
+                        "text": response.get("text", ""),
+                        "reply": response.get("reply", ""),
+                        "trace_enabled": response.get("trace_enabled", False)
+                    })
                     
-                    # 处理音频流响应
-                    if response.get("status") == "success" and "audio_stream" in response:
-                        # 先发送文本回复
-                        await websocket.send_json({
-                            "cmd": "response",
-                            "text": response["text"],
-                            "reply": response["reply"],
-                            "trace_enabled": response.get("trace_enabled")
-                        })
-                        # 再流式推送音频块
+                    # 2. 流式推送 TTS 音频块
+                    if "audio_stream" in response:
                         async for audio_b64 in response["audio_stream"]:
                             await websocket.send_json({
                                 "cmd": "audio_chunk",
                                 "audio_base64": audio_b64,
                                 "is_final": False
                             })
-                        # 发送结束信号
+                        # 发送流结束信号
                         await websocket.send_json({
                             "cmd": "audio_chunk",
                             "audio_base64": "",
                             "is_final": True
                         })
-                    else:
-                        await websocket.send_json({"cmd": "response", **response})
 
             elif cmd == "text_fallback" and session_id:
+                # 文本兜底模式（无麦克风时）
                 session = await session_manager.get_session(session_id)
                 if session:
-                    # 文本兜底模式
-                    response = await session.process_audio_chunk(
-                        audio_b64="", is_final=True
-                    )
+                    response = await session.process_audio_chunk(audio_b64="", is_final=True)
                     await websocket.send_json({
                         "cmd": "response",
                         "text": payload.get("text", ""),

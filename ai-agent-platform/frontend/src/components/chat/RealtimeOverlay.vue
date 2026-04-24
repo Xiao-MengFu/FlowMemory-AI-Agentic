@@ -1,8 +1,9 @@
+<!-- frontend/src/components/chat/RealtimeOverlay.vue -->
 <script setup lang="ts">
 import { ref, onUnmounted, watch, nextTick } from 'vue'
 import { useChatStore } from '@/stores/chatStore'
-import { NButton, NIcon, NSpace, NTag, NSwitch, NDrawer, NDrawerContent, NProgress } from 'naive-ui'
-import { MicOutline, StopOutline, VolumeHighOutline, PulseOutline, PlayOutline, PauseOutline } from '@vicons/ionicons5'
+import { NButton, NIcon, NSpace, NTag, NProgress } from 'naive-ui'
+import { MicOutline, StopOutline, PulseOutline } from '@vicons/ionicons5'
 
 const chatStore = useChatStore()
 const canvasRef = ref<HTMLCanvasElement | null>(null)
@@ -10,13 +11,12 @@ const audioContextRef = ref<AudioContext | null>(null)
 const analyserRef = ref<AnalyserNode | null>(null)
 const sourceRef = ref<MediaStreamAudioSourceNode | null>(null)
 const animationIdRef = ref<number>(0)
+let mediaRecorder: MediaRecorder | null = null
 
 // 音频播放控制
-const audioBufferRef = ref<AudioBuffer | null>(null)
-const audioSourceRef = ref<AudioBufferSourceNode | null>(null)
+const audioQueueRef = ref<string[]>([])
 const isPlayingRef = ref(false)
-
-let mediaRecorder: MediaRecorder | null = null
+const currentSourceRef = ref<AudioBufferSourceNode | null>(null)
 
 // 初始化音频上下文
 async function initAudioContext() {
@@ -27,7 +27,7 @@ async function initAudioContext() {
   drawWaveform()
 }
 
-// 初始化麦克风与音频分析
+// 初始化麦克风
 async function initMic() {
   if (!navigator.mediaDevices?.getUserMedia) {
     chatStore.micActive = false
@@ -41,18 +41,14 @@ async function initMic() {
     sourceRef.value = audioContextRef.value!.createMediaStreamSource(stream)
     sourceRef.value.connect(analyserRef.value!)
     
-    // 分块发送 (200ms)
-    mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' })
+    mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' })
     mediaRecorder.ondataavailable = (e) => {
       if (e.data.size > 0 && chatStore.realtimeStatus === 'listening') {
         const reader = new FileReader()
         reader.onloadend = () => {
           const base64 = (reader.result as string).split(',')[1]
-          // ✅ 修复：使用 chatStore 的 sendAudioChunk 方法
           if (typeof chatStore.sendAudioChunk === 'function') {
             chatStore.sendAudioChunk(base64, false)
-          } else {
-            console.warn('sendAudioChunk not available')
           }
         }
         reader.readAsDataURL(e.data)
@@ -76,7 +72,6 @@ function stopMic() {
   sourceRef.value?.disconnect()
   cancelAnimationFrame(animationIdRef.value)
   chatStore.micActive = false
-  // ✅ 修复：检查函数是否存在
   if (typeof chatStore.sendAudioChunk === 'function') {
     chatStore.sendAudioChunk('', true)
   }
@@ -95,7 +90,6 @@ function drawWaveform() {
     
     ctx.fillStyle = '#18181c'
     ctx.fillRect(0, 0, canvasRef.value!.width, canvasRef.value!.height)
-    
     ctx.lineWidth = 2
     ctx.strokeStyle = chatStore.realtimeStatus === 'speaking' ? '#4facfe' : '#00f2fe'
     ctx.beginPath()
@@ -113,39 +107,38 @@ function drawWaveform() {
   draw()
 }
 
-// 播放音频流
-async function playAudioStream(base64Chunks: string[]) {
-  if (!audioContextRef.value) await initAudioContext()
+// 播放音频流队列
+async function playAudioStream() {
+  if (isPlayingRef.value || audioQueueRef.value.length === 0) return
+  isPlayingRef.value = true
   
-  for (const b64 of base64Chunks) {
-    if (chatStore.realtimeStatus !== 'speaking') break
+  while (audioQueueRef.value.length > 0 && chatStore.realtimeStatus === 'speaking') {
+    const b64 = audioQueueRef.value.shift()!
+    if (!b64) continue
     
     try {
       const audioData = atob(b64)
       const buffer = new ArrayBuffer(audioData.length)
       const view = new Uint8Array(buffer)
-      for (let i = 0; i < audioData.length; i++) {
-        view[i] = audioData.charCodeAt(i)
-      }
+      for (let i = 0; i < audioData.length; i++) view[i] = audioData.charCodeAt(i)
       
-      // 解码 PCM (简化：假设 24kHz 16bit mono)
-      const audioBuffer = await audioContextRef.value!.decodeAudioData(
-        new Blob([buffer], { type: 'audio/wav' }).arrayBuffer()
-      )
-      
+      const audioBuffer = await audioContextRef.value!.decodeAudioData(new Blob([buffer], { type: 'audio/wav' }).arrayBuffer())
       const source = audioContextRef.value!.createBufferSource()
       source.buffer = audioBuffer
       source.connect(audioContextRef.value!.destination)
+      currentSourceRef.value = source
       source.start()
       
       await new Promise(resolve => source.onended = resolve)
+      currentSourceRef.value = null
     } catch (e) {
       console.warn("Audio play failed", e)
     }
   }
+  isPlayingRef.value = false
 }
- 
-// 监听状态自动启停
+
+// 状态联动
 watch(() => chatStore.realtimeMode, (val) => {
   if (val) initMic()
   else stopMic()
@@ -159,19 +152,18 @@ watch(() => chatStore.realtimeStatus, async (val) => {
   }
 })
 
-// 监听音频回复
-watch(() => chatStore.realtimeAudioChunks, async (chunks) => {
-  if (chunks.length > 0 && chatStore.realtimeStatus === 'speaking') {
-    await playAudioStream(chunks)
+// 监听音频回复队列
+watch(() => chatStore.realtimeAudioChunks.length, async () => {
+  if (chatStore.realtimeAudioChunks.length > 0 && chatStore.realtimeStatus === 'speaking') {
+    audioQueueRef.value.push(...chatStore.realtimeAudioChunks)
     chatStore.clearAudioChunks()
+    if (!isPlayingRef.value) playAudioStream()
   }
 })
 
 onUnmounted(() => {
   stopMic()
-  if (audioContextRef.value) {
-    audioContextRef.value.close()
-  }
+  audioContextRef.value?.close()
 })
 </script>
 
@@ -218,13 +210,8 @@ onUnmounted(() => {
 <style scoped>
 .realtime-overlay { position: fixed; bottom: 20px; right: 20px; z-index: 1000; }
 .realtime-panel { 
-  background: #1e1e22; 
-  border: 1px solid #333; 
-  border-radius: 16px; 
-  padding: 16px; 
-  width: 340px; 
-  box-shadow: 0 8px 32px rgba(0,0,0,0.4); 
-  backdrop-filter: blur(10px); 
+  background: #1e1e22; border: 1px solid #333; border-radius: 16px; 
+  padding: 16px; width: 340px; box-shadow: 0 8px 32px rgba(0,0,0,0.4); backdrop-filter: blur(10px); 
 }
 .panel-header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: #ccc; font-weight: 600; }
 .close-btn { margin-left: auto; color: #888; font-size: 18px; cursor: pointer; }
@@ -232,14 +219,8 @@ onUnmounted(() => {
 .waveform-canvas { width: 100%; height: 100px; background: #18181c; border-radius: 8px; margin-bottom: 12px; }
 .status-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .reply-bubble { 
-  background: #2a2a2d; 
-  padding: 10px; 
-  border-radius: 8px; 
-  font-size: 13px; 
-  color: #e0e0e0; 
-  line-height: 1.5; 
-  max-height: 100px; 
-  overflow-y: auto; 
+  background: #2a2a2d; padding: 10px; border-radius: 8px; font-size: 13px; color: #e0e0e0; 
+  line-height: 1.5; max-height: 100px; overflow-y: auto; 
 }
 .role { font-weight: bold; color: #4facfe; margin-bottom: 4px; display: block; }
 .progress-bar { margin-top: 8px; }
