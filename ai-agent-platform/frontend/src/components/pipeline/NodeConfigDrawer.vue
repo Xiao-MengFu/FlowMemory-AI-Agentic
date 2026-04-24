@@ -1,6 +1,7 @@
+<!-- frontend/src/components/pipeline/NodeConfigDrawer.vue -->
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { NDrawer, NDrawerContent, NForm, NFormItem, NInput, NInputNumber, NButton, useMessage } from 'naive-ui'
+import { NDrawer, NDrawerContent, NForm, NFormItem, NInput, NInputNumber, NButton, NSpace, useMessage } from 'naive-ui'
 
 const props = defineProps<{ show: boolean; node: any }>()
 const emit = defineEmits<{ 
@@ -31,7 +32,6 @@ const handleSave = () => {
     message.warning('Agent ID 不能为空')
     return
   }
-  // 将工具名称字符串转为数组
   const tools = localData.value.toolNames.split(',').map(t => t.trim()).filter(t => t)
   
   emit('save', {
@@ -45,30 +45,22 @@ const handleSave = () => {
 </script>
 
 <template>
-  <n-drawer v-model:show="props.show" width="400" placement="right">
-    <n-drawer-content title="🛠️ 节点配置" closable>
-      <div v-if="props.node" class="config-panel">
-        <p class="node-info">当前节点: {{ props.node.label }} (ID: {{ props.node.id }})</p>
-        
+  <!-- ✅ 修复：将 v-model:show="show" 改为显式绑定 :show 和 @update:show -->
+  <!-- 避免子组件直接修改只读 Prop，符合 Vue3 单向数据流规范 -->
+  <NDrawer :show="props.show" @update:show="(val) => emit('update:show', val)" placement="right" width="450">
+    <NDrawerContent :title="`当前节点: ${props.node?.label || '未选择'} (ID: ${props.node?.id || '-'})`" closable>
+      <div class="config-panel">
         <n-form label-placement="left" label-width="80">
           <n-form-item label="Agent ID">
-            <n-input-number v-model:value="localData.agentId" :min="1" placeholder="关联的智能体ID" />
+            <n-input-number v-model:value="localData.agentId" :min="1" placeholder="关联的智能体ID" style="width: 100%" />
           </n-form-item>
           
           <n-form-item label="系统提示词">
-            <n-input 
-              v-model:value="localData.prompt" 
-              type="textarea" 
-              :rows="4" 
-              placeholder="留空则使用默认提示词" 
-            />
+            <n-input v-model:value="localData.prompt" type="textarea" :rows="4" placeholder="留空则使用默认提示词" />
           </n-form-item>
           
           <n-form-item label="启用工具">
-            <n-input 
-              v-model:value="localData.toolNames" 
-              placeholder="多个工具用逗号分隔，如: search, calculator" 
-            />
+            <n-input v-model:value="localData.toolNames" placeholder="多个工具用逗号分隔，如: search, calculator" />
           </n-form-item>
         </n-form>
       </div>
@@ -79,11 +71,10 @@ const handleSave = () => {
           <n-button type="primary" @click="handleSave">保存配置</n-button>
         </n-space>
       </template>
-    </n-drawer-content>
-  </n-drawer>
+    </NDrawerContent>
+  </NDrawer>
 </template>
 
 <style scoped>
 .config-panel { padding: 10px 0; }
-.node-info { font-size: 12px; color: #888; margin-bottom: 16px; background: #252529; padding: 8px; border-radius: 4px; }
 </style>
