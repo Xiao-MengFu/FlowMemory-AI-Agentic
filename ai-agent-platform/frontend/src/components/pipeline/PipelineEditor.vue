@@ -1,16 +1,17 @@
+<!-- frontend/src/components/pipeline/PipelineEditor.vue -->
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { VueFlow, useVueFlow, type Edge, type Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
-import { NButton, NSpace, NCard, NTag, useMessage } from 'naive-ui'
+import { NButton, NSpace, NCard, NTag, NAlert, useMessage } from 'naive-ui'
 import axios from 'axios'
 import NodeConfigDrawer from './NodeConfigDrawer.vue'
 
 const message = useMessage()
 const { project, addNodes, addEdges, findNode } = useVueFlow()
 
-// 初始化时添加示例节点
+// ✅ 确保所有响应式变量正确定义
 const nodes = ref<Node[]>([
   { 
     id: 'input-1', 
@@ -40,6 +41,10 @@ const edges = ref<Edge[]>([
   { id: 'e2-3', source: 'agent-1', target: 'output-1' },
 ])
 
+// ✅ 明确定义配置抽屉状态
+const showConfigDrawer = ref<boolean>(false)
+const selectedNode = ref<any>(null)
+
 // 拖拽添加节点逻辑
 const onDragStart = (event: DragEvent, nodeType: string, label: string) => {
   event.dataTransfer?.setData('application/vueflow', JSON.stringify({ type: nodeType, label }))
@@ -63,9 +68,6 @@ const onDrop = (event: DragEvent) => {
 }
 
 // 节点点击打开配置抽屉
-const selectedNode = ref<any>(null)
-const showConfigDrawer = ref(false)
-
 const onNodeClick = ({ node }: any) => {
   if (node.type !== 'input' && node.type !== 'output') {
     selectedNode.value = node
@@ -81,6 +83,7 @@ const handleSaveNodeConfig = (newData: any) => {
       node.data = newData
     }
   }
+  showConfigDrawer.value = false
 }
 
 // 连接节点
@@ -113,19 +116,25 @@ const runPipeline = async () => {
 
 <template>
   <div class="pipeline-container">
+    <!-- 开发环境提示 -->
+    <!-- <NAlert type="warning" title="💡 开发环境提示" style="margin-bottom: 12px">
+      确保已在 /api/agents 创建智能体，或运行种子脚本：<br>
+      <code>python -m backend.scripts.seed_default_agent</code>
+    </NAlert> -->
+    
     <div class="sidebar">
       <h3>节点库</h3>
       <div 
         class="node-item"
         draggable
-        @dragstart="(e) => onDragStart(e, 'agent', '🤖 AI 智能体')"
+        @dragstart="e => onDragStart(e, 'agent', '🤖 AI 智能体')"
       >
         🤖 AI 智能体
       </div>
       <div 
         class="node-item"
         draggable
-        @dragstart="(e) => onDragStart(e, 'tool', '🛠️ 工具调用')"
+        @dragstart="e => onDragStart(e, 'tool', '🛠️ 工具调用')"
       >
         🛠️ 工具调用
       </div>
@@ -154,10 +163,12 @@ const runPipeline = async () => {
       </VueFlow>
     </div>
 
-    <!-- 挂载配置抽屉 -->
+    <!-- 挂载配置抽屉 - 确保 props 正确传递 -->
     <NodeConfigDrawer 
-      v-model:show="showConfigDrawer" 
+      v-if="selectedNode"
+      :show="showConfigDrawer" 
       :node="selectedNode" 
+      @update:show="showConfigDrawer = $event"
       @save="handleSaveNodeConfig" 
     />
   </div>

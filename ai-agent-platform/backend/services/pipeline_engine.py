@@ -9,7 +9,7 @@ from backend.services.agent_engine import AgentEngine
 from backend.services.rag_service import RAGService
 
 class PipelineEngine:
-    """Pipeline 执行引擎：基于拓扑排序，支持 DB 配置动态加载与上下文传递"""
+    """Pipeline 执行引擎：基于拓扑排序，支持容错降级与上下文传递"""
     
     @staticmethod
     async def execute_graph(graph: Dict[str, Any], initial_inputs: Dict[str, Any]) -> Dict[str, Any]:
@@ -38,8 +38,11 @@ class PipelineEngine:
                     context['__final_output__'] = output
             except Exception as e:
                 logger.error(f"Node {node_id} failed", error=str(e))
+                # 🔹 容错：记录错误但继续执行后续节点（可配置）
                 results[node_id] = {"error": str(e)}
                 context[f'error_{node_id}'] = str(e)
+                # 如需严格模式，可取消下面这行：
+                # raise
 
         return {"results": results, "final_output": context.get('__final_output__', "No output generated")}
 
@@ -61,7 +64,8 @@ class PipelineEngine:
                 in_degree[neighbor] -= 1
                 if in_degree[neighbor] == 0:
                     queue.append(neighbor)
-        if len(order) != len(nodes): raise ValueError("Cycle detected in pipeline graph")
+        if len(order) != len(nodes):
+            raise ValueError("Cycle detected in pipeline graph")
         return order
 
     @staticmethod
@@ -72,20 +76,38 @@ class PipelineEngine:
         
         source_ids = [e['source'] for e in incoming]
         source_outputs = [results.get(sid) for sid in source_ids if sid in results]
-        if len(source_outputs) > 1:
-            return "\n\n---\n\n".join([str(o) for o in source_outputs])
-        return source_outputs[0] if source_outputs else ""
+        
+        # 过滤错误结果
+        valid_outputs = [o for o in source_outputs if not (isinstance(o, dict) and 'error' in o)]
+        if not valid_outputs:
+            return ""
+        if len(valid_outputs) > 1:
+            return "\n\n---\n\n".join([str(o) for o in valid_outputs])
+        return valid_outputs[0]
 
     @staticmethod
     async def _run_node(node_type: str, data: Dict, input_value: Any) -> Any:
-        if node_type == 'agent' or node_type == 'default':
+        if node_type in ('agent', 'default'):
             agent_id = data.get('agentId')
-            if not agent_id: raise ValueError("Agent ID missing in node config")
+            if not agent_id:
+                # 🔹 降级：无 agentId 时直接返回输入（透传模式）
+                logger.warning(f"Node missing agentId, passthrough input")
+                return input_value
             
             async with AsyncSessionLocal() as session:
                 res = await session.execute(select(AgentConfig).where(AgentConfig.id == agent_id))
                 agent_cfg = res.scalar_one_or_none()
-                if not agent_cfg: raise ValueError(f"Agent config {agent_id} not found")
+                
+                # 🔹 修复：配置不存在时返回友好错误 + 可选降级
+                if not agent_cfg:
+                    fallback_mode = data.get('fallback_mode', 'error')  # error | passthrough | mock
+                    if fallback_mode == 'passthrough':
+                        logger.warning(f"Agent {agent_id} not found, using passthrough")
+                        return input_value
+                    elif fallback_mode == 'mock':
+                        return f"[Mock Response] Received: {input_value}"
+                    else:
+                        raise ValueError(f"Agent config {agent_id} not found. Please create an agent first.")
                 
                 cfg = agent_cfg.config_json
                 engine = AgentEngine(agent_id=agent_id)
@@ -99,14 +121,18 @@ class PipelineEngine:
                 
         elif node_type == 'rag':
             kb_id = data.get('kbId')
-            if not kb_id: raise ValueError("KB ID missing")
+            if not kb_id:
+                return input_value
             docs = await RAGService.search(kb_id=str(kb_id), query=str(input_value), top_k=3)
             return "\n".join([f"[{i+1}] {d['content']}" for i, d in enumerate(docs)])
             
         elif node_type == 'tool':
             tool_name = data.get('toolName')
+            if not tool_name:
+                return input_value
             from backend.services.tool_registry import tool_registry
             return await tool_registry.execute(tool_name, query=str(input_value))
             
         else:
+            # 未知节点类型：透传输入
             return input_value
