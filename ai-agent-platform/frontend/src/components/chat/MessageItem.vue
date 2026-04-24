@@ -1,5 +1,6 @@
+<!-- frontend/src/components/chat/MessageItem.vue -->
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useChatStore } from '@/stores/chatStore'
 import { NButton, NInput, NIcon, NTooltip } from 'naive-ui'
 import { CreateOutline, CopyOutline, TrashOutline, Send, CloseOutline } from '@vicons/ionicons5'
@@ -11,9 +12,23 @@ const chatStore = useChatStore()
 
 const isEditing = ref(false)
 const editContent = ref('')
+const renderedContent = ref('')
 
-const md = new MarkdownIt({ html: true, linkify: true })
-const renderedContent = computed(() => md.render(props.content))
+// ✅ 优化：流式渲染防闪烁策略
+// 使用 markdown-it 但处理未闭合的代码块
+const md = new MarkdownIt({ html: true, linkify: true, breaks: true })
+
+const updateRender = () => {
+  let safeContent = props.content
+  // 流式状态下，如果以 ``` 开头但未闭合，自动补全闭合标签防止布局崩坏
+  const codeBlockCount = (safeContent.match(/```/g) || []).length
+  if (codeBlockCount % 2 !== 0) {
+    safeContent += '\n```'
+  }
+  renderedContent.value = md.render(safeContent)
+}
+
+watch(() => props.content, updateRender, { immediate: true })
 
 const versionInfo = computed(() => {
   if (props.role !== 'user') return null
@@ -40,16 +55,8 @@ const versionInfo = computed(() => {
   }
 })
 
-const handleEdit = () => { 
-  editContent.value = props.content
-  isEditing.value = true 
-}
-
-const handleCancel = () => { 
-  isEditing.value = false 
-}
-
-// 🔹 修复：点击发送触发 forkAndResend
+const handleEdit = () => { editContent.value = props.content; isEditing.value = true }
+const handleCancel = () => { isEditing.value = false }
 const handleSendEdit = async () => {
   if (!editContent.value.trim()) return
   const branch = chatStore.activeBranch
@@ -58,45 +65,32 @@ const handleSendEdit = async () => {
   isEditing.value = false
   await chatStore.forkAndResend(msgIndex, editContent.value.trim())
 }
-
 const handleCopy = async () => {
-  try {
-    await navigator.clipboard.writeText(props.content)
-  } catch (err) {}
+  try { await navigator.clipboard.writeText(props.content) } catch (err) {}
 }
-
-// 🔹 修复：传递字符串 ID
-const handleDelete = () => {
-  chatStore.softDelete(props.messageId)
-}
+const handleDelete = () => { chatStore.softDelete(props.messageId) }
 </script>
 
 <template>
   <div class="message-item" :id="`msg-${messageId}`">
     <div class="avatar" :class="role">{{ role === 'user' ? '👤' : '🤖' }}</div>
-    
     <div class="content-wrapper">
-      <!-- 编辑模式 -->
       <div v-if="isEditing" class="edit-box">
         <NInput v-model:value="editContent" type="textarea" :rows="3" autofocus />
         <div class="edit-actions">
-          <NButton size="small" @click="handleCancel">
-            <template #icon><NIcon><CloseOutline /></NIcon></template>取消
-          </NButton>
-          <NButton type="primary" size="small" @click="handleSendEdit">
-            <template #icon><NIcon><Send /></NIcon></template>发送
-          </NButton>
+          <NButton size="small" @click="handleCancel"><template #icon><NIcon><CloseOutline /></NIcon></template>取消</NButton>
+          <NButton type="primary" size="small" @click="handleSendEdit"><template #icon><NIcon><Send /></NIcon></template>发送</NButton>
         </div>
       </div>
 
-      <!-- 显示模式 -->
       <template v-else>
-        <div class="bubble" :class="role"><div class="bubble-content" v-html="renderedContent" /></div>
+        <div class="bubble" :class="role">
+          <!-- ✅ 使用 v-html 渲染 Markdown，配合 watch 自动处理流式闭合 -->
+          <div class="bubble-content" v-html="renderedContent" />
+        </div>
         
         <div class="meta-row">
           <span class="time">{{ new Date(timestamp).toLocaleTimeString() }}</span>
-          
-          <!-- 版本切换 -->
           <div v-if="versionInfo" class="version-switcher">
             <NButton size="tiny" text :disabled="!versionInfo.hasPrev" @click="chatStore.switchBranch(versionInfo.prevId!)">◀</NButton>
             <span>{{ versionInfo.current }} / {{ versionInfo.total }}</span>
@@ -104,19 +98,10 @@ const handleDelete = () => {
           </div>
         </div>
 
-        <!-- 工具栏 -->
         <div v-if="role === 'user'" class="toolbar">
-          <NTooltip trigger="hover"><template #trigger>
-            <NButton text size="tiny" @click="handleEdit"><template #icon><NIcon><CreateOutline /></NIcon></template></NButton>
-          </template>编辑</NTooltip>
-          
-          <NTooltip trigger="hover"><template #trigger>
-            <NButton text size="tiny" @click="handleCopy"><template #icon><NIcon><CopyOutline /></NIcon></template></NButton>
-          </template>复制</NTooltip>
-          
-          <NTooltip trigger="hover"><template #trigger>
-            <NButton text size="tiny" type="error" @click="handleDelete"><template #icon><NIcon><TrashOutline /></NIcon></template></NButton>
-          </template>删除</NTooltip>
+          <NTooltip trigger="hover"><template #trigger><NButton text size="tiny" @click="handleEdit"><template #icon><NIcon><CreateOutline /></NIcon></template></NButton></template>编辑</NTooltip>
+          <NTooltip trigger="hover"><template #trigger><NButton text size="tiny" @click="handleCopy"><template #icon><NIcon><CopyOutline /></NIcon></template></NButton></template>复制</NTooltip>
+          <NTooltip trigger="hover"><template #trigger><NButton text size="tiny" type="error" @click="handleDelete"><template #icon><NIcon><TrashOutline /></NIcon></template></NButton></template>删除</NTooltip>
         </div>
       </template>
     </div>
@@ -132,6 +117,8 @@ const handleDelete = () => {
 .bubble { padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
 .bubble.user { background: #2a2a2d; color: #e0e0e0; border-top-left-radius: 4px; }
 .bubble.assistant { background: #1e1e22; color: #ccc; border-top-right-radius: 4px; border: 1px solid #333; }
+.bubble-content :deep(pre) { background: #111; padding: 8px; border-radius: 6px; overflow-x: auto; }
+.bubble-content :deep(code) { font-family: 'Fira Code', monospace; font-size: 13px; }
 .meta-row { display: flex; align-items: center; gap: 10px; padding-left: 4px; }
 .time { font-size: 11px; color: #666; }
 .version-switcher { display: inline-flex; align-items: center; gap: 6px; background: #2a2a2d; border: 1px dashed #444; padding: 2px 8px; border-radius: 16px; font-size: 12px; color: #4facfe; }

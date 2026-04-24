@@ -38,7 +38,12 @@ class AgentEngine:
         self._tracer = ExecutionTracer(session_id=self.session_id, agent_id=self.agent_id, enabled=enable_tracing)
         
         try:
-            mem_config = {"window_size": 5, "embed_model_id": agent_config.get("embed_model_id"), "llm_model_id": agent_config.get("model_id")}
+            mem_config = {
+                "window_size": 5,
+                "embed_model_id": agent_config.get("embed_model_id"),
+                "llm_model_id": agent_config.get("model_id"),
+                "retrieval_threshold": 0.65
+            }
             self._memory = MemoryFactory.create(memory_strategy, config=mem_config)
         except Exception as e:
             logger.warning(f"Memory init failed, fallback to RingBuffer", error=str(e))
@@ -88,14 +93,13 @@ class AgentEngine:
         if not self._agent: raise RuntimeError("Agent not built")
 
         try:
-            # 1. 获取增强记忆上下文
             history = self._agent.memory.get_memory() if hasattr(self._agent, "memory") else []
-            memory_context = await self._memory.get_context(self.agent_id, query=user_msg, history=history)
+            enhanced_context = await self._memory.get_context(self.agent_id, query=user_msg, history=history)
             
-            # 2. 注入 RAG/记忆 到 System Prompt (AgentScope 支持运行时追加)
+            # 提取 System 注入片段
             extra_sys = ""
-            if memory_context:
-                extra_sys += "\n" + "\n".join([m["content"] for m in memory_context if m["role"] == "system"])
+            if enhanced_context:
+                extra_sys += "\n" + "\n".join([m["content"] for m in enhanced_context if m.get("role") == "system"])
             if kb_context:
                 extra_sys += f"\n{kb_context}"
             
@@ -111,7 +115,6 @@ class AgentEngine:
                 
                 res_content = response.content if hasattr(response, "content") else str(response)
                 
-                # Token 统计
                 if self._token_counter:
                     input_tokens = await self._token_counter.count([{"role": "user", "content": user_msg}])
                     output_tokens = await self._token_counter.count([{"role": "assistant", "content": res_content}])
@@ -127,7 +130,6 @@ class AgentEngine:
                 ctx.token_usage = total_usage
                 ctx.output_data = {"output_len": len(res_content), "latency_ms": duration}
 
-                # 存储关键记忆片段
                 await self._memory.store_fragment(self.agent_id, user_msg, {"type": "user_query"})
                 await self._memory.store_fragment(self.agent_id, res_content, {"type": "assistant_reply"})
 
