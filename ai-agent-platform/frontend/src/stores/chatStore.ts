@@ -6,7 +6,7 @@ export interface Message { id: string; role: 'user' | 'assistant'; content: stri
 export interface Branch { id: string; name: string; parentBranchId: string | null; divergeAtIndex: number | null; version: number; totalVersions: number; messages: Message[]; createdAt: number }
 export interface RecycleItem { id: string; userMessage: Message; assistantMessage: Message | null; originalBranchId: string; indexInBranch: number; deletedAt: number }
 export interface OutlineNode { id: string; summary: string; anchor: string; level: number; timestamp: number }
-export interface TraceStep { id: number; step_index: number; step_type: string; input_data: any; output_data: any; token_usage: any; latency_ms: number; timestamp: string }
+export interface TraceStep { id: number; step_index: number; step_type: string; input_data: any; output_ any; token_usage: any; latency_ms: number; timestamp: string }
 
 export const useChatStore = defineStore('chat', () => {
   const branches = ref<Map<string, Branch>>(new Map())
@@ -14,17 +14,20 @@ export const useChatStore = defineStore('chat', () => {
   const outlineNodes = ref<OutlineNode[]>([])
   const isStreaming = ref(false)
   const recycleBin = ref<RecycleItem[]>([])
+  
+  // 🔹 Phase 4 & 5 State
   const memoryConfig = ref({ strategy: 'ring_buffer', window_size: 5 })
   const enableTracing = ref(false)
   const currentTraceSteps = ref<TraceStep[]>([])
   const showTraceDrawer = ref(false)
-
-  // 🔹 Phase 5 Realtime
+  
+  // 🔹 Phase 5 Realtime State
   const realtimeMode = ref(false)
   const ws = ref<WebSocket | null>(null)
   const realtimeStatus = ref<'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking'>('idle')
   const realtimeReply = ref('')
-  const realtimeAudioChunks = ref<string[]>([])
+  const micActive = ref(false)
+  const realtimeAudioChunks = ref<string[]>([]) // ✅ 确保始终初始化为数组
   const audioProgress = ref(0)
 
   const activeBranch = computed(() => branches.value.get(activeBranchId.value))
@@ -162,7 +165,7 @@ export const useChatStore = defineStore('chat', () => {
     ws.value = new WebSocket(`${proto}://${window.location.host}/api/ws/realtime`)
     
     ws.value.onopen = () => {
-      ws.value?.send(JSON.stringify({ cmd: 'init', agent_id: agentId, enable_trace: enableTracing.value }))
+      ws.value?.send(JSON.stringify({ cmd: 'init', agent_id: agentId, asr_config: {}, tts_config: {}, enable_trace: enableTracing.value }))
       realtimeStatus.value = 'listening'
     }
     ws.value.onmessage = (e) => {
@@ -204,10 +207,11 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
   initDefaultBranch()
+
   return {
     branches, activeBranchId, isStreaming, recycleBin, recoverableItems, outlineNodes,
     activeBranch, messages, branchVersionLabel, memoryConfig, enableTracing, currentTraceSteps, showTraceDrawer,
-    realtimeMode, realtimeStatus, realtimeReply, realtimeAudioChunks, audioProgress,
+    realtimeMode, realtimeStatus, realtimeReply, micActive, realtimeAudioChunks, audioProgress,
     addMessage, softDelete, restoreFromRecycle, sendMessage, computeOutlineNodes, scrollToMessage, initDefaultBranch, fetchTrace,
     toggleRealtime, sendAudioChunk, interruptRealtime, addAudioChunk, clearAudioChunks
   }

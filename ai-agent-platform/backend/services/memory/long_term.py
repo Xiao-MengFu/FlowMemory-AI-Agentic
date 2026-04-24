@@ -34,13 +34,13 @@ class LongTermMemory(BaseMemoryAdapter):
                 )
         return self._embedding_service
 
-    async def get_context(self, agent_id: int, query: str = None, history: List[Dict] = None, **kwargs) -> List[Dict[str, Any]]:
+    async def get_context(self, agent_id: int, query: str = None, **kwargs) -> List[Dict[str, Any]]:
         if not query or not self.embed_model_id:
-            return history or []
+            return []
 
         try:
             embed_svc = await self._get_embedding_service()
-            if not embed_svc: return history or []
+            if not embed_svc: return []
 
             q_vec = np.array(embed_svc.embed_query(query))
             matched = []
@@ -63,12 +63,11 @@ class LongTermMemory(BaseMemoryAdapter):
                 ctx_text = "【长期记忆参考】\n" + "\n".join(
                     f"- [{m['type']}] (相关度: {m['score']:.2f}) {m['content']}" for m in top_memories
                 )
-                # 注入为 System 消息，AgentScope 会自动合并到上下文
-                return [{"role": "system", "content": ctx_text}] + (history or [])
-            return history or []
+                return [{"role": "system", "content": ctx_text}]
+            return []
         except Exception as e:
             logger.error("LongTermMemory retrieval failed", error=str(e))
-            return history or []
+            return []
 
     async def store_fragment(self, agent_id: int, content: str, metadata: Dict[str, Any]):
         if len(content) < 15: return

@@ -14,7 +14,7 @@ from backend.services.memory.base import MemoryFactory, BaseMemoryAdapter
 from backend.services.tracing.tracer import ExecutionTracer, StepContext, TokenCounter
 
 class AgentEngine:
-    """AgentScope 引擎封装层：集成记忆策略、工具链、执行追踪与流式控制"""
+    """AgentScope 引擎封装层：集成记忆策略、工具链、执行追踪与 Token 统计"""
 
     def __init__(self, agent_id: int, session_id: str = None):
         self.agent_id = agent_id
@@ -96,7 +96,6 @@ class AgentEngine:
             history = self._agent.memory.get_memory() if hasattr(self._agent, "memory") else []
             enhanced_context = await self._memory.get_context(self.agent_id, query=user_msg, history=history)
             
-            # 提取 System 注入片段
             extra_sys = ""
             if enhanced_context:
                 extra_sys += "\n" + "\n".join([m["content"] for m in enhanced_context if m.get("role") == "system"])

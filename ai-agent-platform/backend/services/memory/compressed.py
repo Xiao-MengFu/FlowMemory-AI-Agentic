@@ -14,7 +14,8 @@ class CompressedMemory(BaseMemoryAdapter):
         self.llm_model_id = config.get("llm_model_id")
         self.max_context_len = config.get("max_context_length", 4000)
 
-    async def get_context(self, agent_id: int, query: str = None, history: List[Dict] = None, **kwargs) -> List[Dict[str, Any]]:
+    async def get_context(self, agent_id: int, query: str = None, **kwargs) -> List[Dict[str, Any]]:
+        history = kwargs.get("history", [])
         if not history: return []
 
         total_chars = sum(len(str(m.get("content", ""))) for m in history)

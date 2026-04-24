@@ -1,26 +1,19 @@
 # backend/services/memory/base.py
 from abc import ABC, abstractmethod
-from typing import List, Optional, Dict, Any
+from typing import List, Dict, Any
 from backend.models.schemas import MemoryStrategy
 
 class BaseMemoryAdapter(ABC):
     """记忆适配器抽象基类"""
-    
     @abstractmethod
-    async def get_context(self, agent_id: int, query: str = None, history: List[Dict] = None, **kwargs) -> List[Dict[str, Any]]:
-        pass
-
+    async def get_context(self, agent_id: int, query: str = None, **kwargs) -> List[Dict[str, Any]]: ...
     @abstractmethod
-    async def store_fragment(self, agent_id: int, content: str, metadata: Dict[str, Any]):
-        pass
-
+    async def store_fragment(self, agent_id: int, content: str, metadata: Dict[str, Any]): ...
     @abstractmethod
-    async def compress_history(self, agent_id: int, history: List[Dict]) -> str:
-        pass
+    async def compress_history(self, agent_id: int, history: List[Dict]) -> str: ...
 
 class MemoryFactory:
-    """记忆工厂：根据策略动态实例化适配器"""
-    
+    """记忆工厂：根据策略名称实例化对应的适配器"""
     @staticmethod
     def create(strategy: str, config: Dict[str, Any]) -> BaseMemoryAdapter:
         from backend.services.memory.ring_buffer import RingBufferMemory

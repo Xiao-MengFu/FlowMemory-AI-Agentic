@@ -36,11 +36,9 @@ async def stream_chat(
         sys_prompt = config.get("sys_prompt", "You are a helpful assistant.")
         tool_names = config.get("tool_names", [])
 
-        # 处理多模态 -> 提取纯文本用于 RAG/记忆
         content_blocks = await MultimodalProcessor.process_uploads(files, message)
         user_text = message or " ".join([b.get("text", "") for b in content_blocks if b.get("type") == "text"])
 
-        # RAG 上下文注入
         rag_context = ""
         if kb_id:
             kb_res = await db.execute(select(KBModel).where(KBModel.id == kb_id))
@@ -54,7 +52,6 @@ async def stream_chat(
                     citations = [f"[{i+1}] {r['content']}" for i, r in enumerate(kb_results)]
                     rag_context = "【知识库参考】\n" + "\n".join(citations) + "\n\n请基于资料回答，并在句末标注引用。"
 
-        # 初始化引擎
         session_id = str(uuid.uuid4())[:8]
         engine = AgentEngine(agent_id=agent_id, session_id=session_id)
         await engine.build_agent(
@@ -68,7 +65,6 @@ async def stream_chat(
                 result_data = await engine.run(user_msg=user_text, kb_context=rag_context)
                 response_text = result_data.get("response", "")
                 
-                # 分块模拟流式推送 (生产可替换为 AgentScope 原生 Stream 钩子)
                 for i in range(0, len(response_text), 12):
                     chunk = response_text[i:i+12]
                     yield f"data: {json.dumps({'type': 'token', 'content': chunk}, ensure_ascii=False)}\n\n"
