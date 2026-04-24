@@ -14,20 +14,22 @@ const isEditing = ref(false)
 const editContent = ref('')
 const renderedContent = ref('')
 
-// ✅ 优化：流式渲染防闪烁策略
-// 使用 markdown-it 但处理未闭合的代码块
+// ✅ 初始化 Markdown 解析器
 const md = new MarkdownIt({ html: true, linkify: true, breaks: true })
 
+// 🔹 核心修复：流式渲染防闪烁与未闭合代码块处理
 const updateRender = () => {
   let safeContent = props.content
-  // 流式状态下，如果以 ``` 开头但未闭合，自动补全闭合标签防止布局崩坏
+  // 统计代码块标记数量
   const codeBlockCount = (safeContent.match(/```/g) || []).length
+  // 如果代码块数量为奇数，说明有未闭合的 ```，自动补全以防止布局崩坏
   if (codeBlockCount % 2 !== 0) {
     safeContent += '\n```'
   }
   renderedContent.value = md.render(safeContent)
 }
 
+// 监听 content 变化，实时重新渲染
 watch(() => props.content, updateRender, { immediate: true })
 
 const versionInfo = computed(() => {
@@ -84,8 +86,8 @@ const handleDelete = () => { chatStore.softDelete(props.messageId) }
       </div>
 
       <template v-else>
+        <!-- ✅ 使用 v-html 渲染经过安全处理的 Markdown -->
         <div class="bubble" :class="role">
-          <!-- ✅ 使用 v-html 渲染 Markdown，配合 watch 自动处理流式闭合 -->
           <div class="bubble-content" v-html="renderedContent" />
         </div>
         

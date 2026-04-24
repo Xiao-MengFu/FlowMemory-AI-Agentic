@@ -134,7 +134,7 @@ async function playQueue() {
   isPlaying.value = false
 }
 
-// ✅ 修复：安全监听数组变化，避免 undefined.length 报错
+// ✅ 修复：安全监听数组变化，避免 undefined 报错
 watch(() => chatStore.realtimeAudioChunks, (chunks) => {
   if (chunks && chunks.length > 0 && chatStore.realtimeStatus === 'speaking') {
     audioQueue.value.push(...chunks)

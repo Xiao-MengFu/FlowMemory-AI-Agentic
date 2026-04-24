@@ -11,7 +11,7 @@ import NodeConfigDrawer from './NodeConfigDrawer.vue'
 const message = useMessage()
 const { project, addNodes, addEdges, findNode } = useVueFlow()
 
-// ✅ 确保所有响应式变量正确定义
+// 初始化节点
 const nodes = ref<Node[]>([
   { 
     id: 'input-1', 
@@ -41,9 +41,9 @@ const edges = ref<Edge[]>([
   { id: 'e2-3', source: 'agent-1', target: 'output-1' },
 ])
 
-// ✅ 明确定义配置抽屉状态
+// ✅ 修复：确保所有响应式变量正确定义，解决 Vue 警告
 const showConfigDrawer = ref<boolean>(false)
-const selectedNode = ref<any>(null)
+const selectedNode = ref<Node | null>(null)
 
 // 拖拽添加节点逻辑
 const onDragStart = (event: DragEvent, nodeType: string, label: string) => {
@@ -116,11 +116,9 @@ const runPipeline = async () => {
 
 <template>
   <div class="pipeline-container">
-    <!-- 开发环境提示 -->
-    <!-- <NAlert type="warning" title="💡 开发环境提示" style="margin-bottom: 12px">
-      确保已在 /api/agents 创建智能体，或运行种子脚本：<br>
-      <code>python -m backend.scripts.seed_default_agent</code>
-    </NAlert> -->
+    <NAlert type="warning" title="💡 开发环境提示" style="margin-bottom: 12px">
+      确保已在 /api/agents 创建智能体。
+    </NAlert>
     
     <div class="sidebar">
       <h3>节点库</h3>
@@ -163,7 +161,7 @@ const runPipeline = async () => {
       </VueFlow>
     </div>
 
-    <!-- 挂载配置抽屉 - 确保 props 正确传递 -->
+    <!-- 挂载配置抽屉 -->
     <NodeConfigDrawer 
       v-if="selectedNode"
       :show="showConfigDrawer" 

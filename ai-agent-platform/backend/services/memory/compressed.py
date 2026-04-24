@@ -9,17 +9,15 @@ class CompressedMemory(BaseMemoryAdapter):
     上下文压缩记忆适配器
     当历史对话超出字符阈值时，调用 LLM 生成摘要，保留核心事实与意图
     """
-    def __init__(self, config: Dict[str, Any] = None):
-        config = config or {}
-        self.llm_model_id = config.get("llm_model_id")
-        self.max_context_len = config.get("max_context_length", 4000)
+    def __init__(self, llm_model_id: int, max_context_length: int = 4000):
+        self.llm_model_id = llm_model_id
+        self.max_length = max_context_length
 
-    async def get_context(self, agent_id: int, query: str = None, **kwargs) -> List[Dict[str, Any]]:
-        history = kwargs.get("history", [])
+    async def get_context(self, agent_id: int, query: str = None, history: List[Dict] = None, **kwargs) -> List[Dict[str, Any]]:
         if not history: return []
 
         total_chars = sum(len(str(m.get("content", ""))) for m in history)
-        if total_chars <= self.max_context_len:
+        if total_chars <= self.max_length:
             return history
 
         summary = await self._summarize(history[:-2])

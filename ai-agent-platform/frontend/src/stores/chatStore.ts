@@ -6,7 +6,7 @@ export interface Message { id: string; role: 'user' | 'assistant'; content: stri
 export interface Branch { id: string; name: string; parentBranchId: string | null; divergeAtIndex: number | null; version: number; totalVersions: number; messages: Message[]; createdAt: number }
 export interface RecycleItem { id: string; userMessage: Message; assistantMessage: Message | null; originalBranchId: string; indexInBranch: number; deletedAt: number }
 export interface OutlineNode { id: string; summary: string; anchor: string; level: number; timestamp: number }
-export interface TraceStep { id: number; step_index: number; step_type: string; input_data: any; output_ any; token_usage: any; latency_ms: number; timestamp: string }
+export interface TraceStep { id: number; step_index: number; step_type: string; input_data: any; output_data: any; token_usage: any; latency_ms: number; timestamp: string }
 
 export const useChatStore = defineStore('chat', () => {
   const branches = ref<Map<string, Branch>>(new Map())
@@ -15,19 +15,17 @@ export const useChatStore = defineStore('chat', () => {
   const isStreaming = ref(false)
   const recycleBin = ref<RecycleItem[]>([])
   
-  // 🔹 Phase 4 & 5 State
   const memoryConfig = ref({ strategy: 'ring_buffer', window_size: 5 })
   const enableTracing = ref(false)
   const currentTraceSteps = ref<TraceStep[]>([])
   const showTraceDrawer = ref(false)
   
-  // 🔹 Phase 5 Realtime State
   const realtimeMode = ref(false)
   const ws = ref<WebSocket | null>(null)
   const realtimeStatus = ref<'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking'>('idle')
   const realtimeReply = ref('')
   const micActive = ref(false)
-  const realtimeAudioChunks = ref<string[]>([]) // ✅ 确保始终初始化为数组
+  const realtimeAudioChunks = ref<string[]>([])
   const audioProgress = ref(0)
 
   const activeBranch = computed(() => branches.value.get(activeBranchId.value))
@@ -47,9 +45,11 @@ export const useChatStore = defineStore('chat', () => {
     return newMsg.id
   }
 
+  // 🔹 真实 SSE 流式发送 (含完整数据解析)
   async function sendMessage(content: string, files?: File[], kbId?: number | null) {
     const branch = activeBranch.value
     if (!branch || isStreaming.value) return
+
     isStreaming.value = true
     addMessage({ role: 'user', content, files: files?.map(f => f.name), timestamp: Date.now() })
     const assistantId = crypto.randomUUID()
@@ -121,6 +121,71 @@ export const useChatStore = defineStore('chat', () => {
     if (item.assistantMessage) branch.messages.splice(item.indexInBranch + 1, 0, item.assistantMessage)
     recycleBin.value.splice(idx, 1)
     computeOutlineNodes()
+  }
+
+  async function forkAndResend(msgIndex: number, newPrompt: string) {
+    const branch = activeBranch.value
+    if (!branch || isStreaming.value) return
+    const history = branch.messages.slice(0, msgIndex)
+    const newUserMsg: Message = { id: crypto.randomUUID(), role: 'user', content: newPrompt, timestamp: Date.now() }
+    const newId = `fork_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+    const newVer = branch.totalVersions + 1
+
+    const forkBranch: Branch = {
+      id: newId, name: `分支 ${newVer}`, parentBranchId: branch.id,
+      divergeAtIndex: msgIndex, version: newVer, totalVersions: newVer,
+      messages: [...history, newUserMsg], createdAt: Date.now()
+    }
+    branches.value.set(branch.id, { ...branch, totalVersions: newVer })
+    branches.value.set(newId, forkBranch)
+    activeBranchId.value = newId
+    computeOutlineNodes()
+
+    isStreaming.value = true
+    const assistantId = crypto.randomUUID()
+    forkBranch.messages.push({ id: assistantId, role: 'assistant', content: '', timestamp: Date.now() })
+
+    try {
+      const formData = new FormData()
+      formData.append('agent_id', '1')
+      formData.append('message', newPrompt)
+      formData.append('memory_strategy', memoryConfig.value.strategy)
+      formData.append('ring_buffer_size', String(memoryConfig.value.window_size))
+      formData.append('enable_tracing', String(enableTracing.value))
+
+      const res = await fetch('/api/chat', { method: 'POST', body: formData })
+      if (!res.body) throw new Error('ReadableStream not supported')
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() || ''
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue
+          const jsonStr = line.slice(6).trim()
+          if (!jsonStr || jsonStr === '[DONE]') continue
+          try {
+            const event = JSON.parse(jsonStr)
+            const assistantMsg = forkBranch.messages.find(m => m.id === assistantId)
+            if (event.type === 'token' && assistantMsg) assistantMsg.content += event.content
+            else if (event.type === 'trace_ready' && enableTracing.value) fetchTrace(event.session_id)
+          } catch {}
+        }
+      }
+    } catch (err: any) {
+      console.error('Fork SSE Error:', err)
+    } finally {
+      isStreaming.value = false
+      computeOutlineNodes()
+    }
+  }
+
+  function switchBranch(branchId: string) {
+    if (branches.value.has(branchId)) { activeBranchId.value = branchId; computeOutlineNodes() }
   }
 
   function computeOutlineNodes() {
@@ -212,7 +277,8 @@ export const useChatStore = defineStore('chat', () => {
     branches, activeBranchId, isStreaming, recycleBin, recoverableItems, outlineNodes,
     activeBranch, messages, branchVersionLabel, memoryConfig, enableTracing, currentTraceSteps, showTraceDrawer,
     realtimeMode, realtimeStatus, realtimeReply, micActive, realtimeAudioChunks, audioProgress,
-    addMessage, softDelete, restoreFromRecycle, sendMessage, computeOutlineNodes, scrollToMessage, initDefaultBranch, fetchTrace,
+    addMessage, softDelete, restoreFromRecycle, forkAndResend, sendMessage, switchBranch,
+    computeOutlineNodes, scrollToMessage, initDefaultBranch, fetchTrace,
     toggleRealtime, sendAudioChunk, interruptRealtime, addAudioChunk, clearAudioChunks
   }
 })

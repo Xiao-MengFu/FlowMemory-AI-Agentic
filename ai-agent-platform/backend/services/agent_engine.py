@@ -37,13 +37,22 @@ class AgentEngine:
         """构建并配置 ReAct 智能体"""
         self._tracer = ExecutionTracer(session_id=self.session_id, agent_id=self.agent_id, enabled=enable_tracing)
         
-        try:
+        # 🔹 修复：根据策略传递不同的配置参数
+        mem_config = {}
+        if memory_strategy == MemoryStrategy.RING_BUFFER.value:
+            mem_config = {"window_size": agent_config.get("ring_buffer_size", 5)}
+        elif memory_strategy == MemoryStrategy.LONG_TERM.value:
             mem_config = {
-                "window_size": 5,
                 "embed_model_id": agent_config.get("embed_model_id"),
-                "llm_model_id": agent_config.get("model_id"),
                 "retrieval_threshold": 0.65
             }
+        elif memory_strategy == MemoryStrategy.COMPRESSED.value:
+            mem_config = {
+                "llm_model_id": agent_config.get("model_id"),
+                "max_context_length": 4000
+            }
+
+        try:
             self._memory = MemoryFactory.create(memory_strategy, config=mem_config)
         except Exception as e:
             logger.warning(f"Memory init failed, fallback to RingBuffer", error=str(e))

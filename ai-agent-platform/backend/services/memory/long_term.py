@@ -1,7 +1,7 @@
 # backend/services/memory/long_term.py
 import numpy as np
 from typing import List, Dict, Any, Optional
-from sqlalchemy import select, func
+from sqlalchemy import select
 from backend.core.database import AsyncSessionLocal
 from backend.core.logger import logger
 from backend.models.schemas import UserMemory
@@ -15,11 +15,9 @@ class LongTermMemory(BaseMemoryAdapter):
     1. 向量检索：根据 Query 计算相似度，召回高相关历史片段
     2. 持久化存储：关键交互自动写入 SQLite + 向量列
     """
-    def __init__(self, config: Dict[str, Any] = None):
-        config = config or {}
-        self.embed_model_id = config.get("embed_model_id")
-        self.threshold = config.get("retrieval_threshold", 0.65)
-        self.top_k = config.get("top_k", 3)
+    def __init__(self, embed_model_id: int, retrieval_threshold: float = 0.65):
+        self.embed_model_id = embed_model_id
+        self.threshold = retrieval_threshold
         self._embedding_service: Optional[SiliconFlowEmbeddings] = None
 
     async def _get_embedding_service(self) -> Optional[SiliconFlowEmbeddings]:
@@ -57,7 +55,8 @@ class LongTermMemory(BaseMemoryAdapter):
                                 matched.append({"score": float(sim), "content": mem.content, "type": mem.memory_type})
 
             matched.sort(key=lambda x: x["score"], reverse=True)
-            top_memories = matched[:self.top_k]
+            # 仅取 Top 3 相关记忆
+            top_memories = matched[:3]
 
             if top_memories:
                 ctx_text = "【长期记忆参考】\n" + "\n".join(
@@ -70,6 +69,7 @@ class LongTermMemory(BaseMemoryAdapter):
             return []
 
     async def store_fragment(self, agent_id: int, content: str, metadata: Dict[str, Any]):
+        # 仅存储较长的内容（避免存储琐碎对话）
         if len(content) < 15: return
         try:
             embed_svc = await self._get_embedding_service()
