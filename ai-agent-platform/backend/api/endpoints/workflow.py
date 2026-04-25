@@ -1,58 +1,44 @@
 # backend/api/endpoints/workflow.py
 import json
 from typing import List, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Form, Query
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
-from backend.api.deps import get_db
-from backend.models.schemas import AgentConfig
-from backend.models.pydantic_schemas import ModelResponse
-from backend.services.multi_agent.router import MultiAgentRouter
+from fastapi import APIRouter, Depends, HTTPException, Form
+from backend.services.multi_agent.router import MultiAgentOrchestrator
 from backend.core.logger import logger
 
-router = APIRouter(prefix="/workflow", tags=["多智能体协同与工作流"])
+router = APIRouter(prefix="/workflow", tags=["多智能体协同"])
+orchestrator = MultiAgentOrchestrator()
 
-# 全局路由实例（生产环境应改用依赖注入/单例池）
-router_engine = MultiAgentRouter()
-
-@router.post("/configure", response_model=ModelResponse, summary="配置多智能体路由")
+@router.post("/configure")
 async def configure_workflow(
     router_id: int = Form(...),
-    sub_agents_json: str = Form(..., description="JSON: {'coder': {'id': 2, 'desc': '编程专家'}}"),
+    sub_agents_json: str = Form(...),
     routing_prompt: str = Form(...),
-    db: AsyncSession = Depends(get_db)
 ):
     try:
         sub_agents = json.loads(sub_agents_json)
-        router_cfg = {"id": router_id}
-        router_engine.configure_router(router_cfg, sub_agents, routing_prompt)
-        return ModelResponse(code=20001, message="工作流路由配置成功")
+        await orchestrator.configure_router(
+            router_config={"id": router_id},
+            sub_agents_map=sub_agents,
+            routing_prompt=routing_prompt
+        )
+        return {"code": 20001, "message": "Workflow configured"}
     except Exception as e:
         logger.error("Workflow config failed", error=str(e))
-        raise HTTPException(status_code=400, detail=f"配置失败: {str(e)}")
+        raise HTTPException(status_code=400, detail=str(e))
 
-@router.post("/route", response_model=ModelResponse, summary="执行意图路由")
-async def execute_route(
-    query: str = Form(...),
-    session_id: str = Form(..., description="当前会话ID")
-):
+@router.post("/route")
+async def execute_route(query: str = Form(...), session_id: str = Form(...)):
     try:
-        result = await router_engine.route_task(query, session_id)
-        return ModelResponse(data=result)
+        result = await orchestrator.route_task(query, session_id)
+        return {"code": 20000, "data": result}
     except Exception as e:
-        logger.error("Route execution failed", error=str(e))
-        raise HTTPException(status_code=500, detail="路由失败")
+        raise HTTPException(status_code=500, detail=str(e))
 
-@router.post("/handoff", response_model=ModelResponse, summary="执行顺序交接链")
-async def execute_handoff(
-    chain_json: str = Form(..., description="JSON数组: ['coder', 'reviewer']"),
-    initial_query: str = Form(...),
-    session_id: str = Form(...)
-):
+@router.post("/handoff")
+async def execute_handoff(chain_json: str = Form(...), initial_query: str = Form(...), session_id: str = Form(...)):
     try:
         chain = json.loads(chain_json)
-        result = await router_engine.execute_handoff_chain(chain, initial_query, session_id)
-        return ModelResponse(data=result)
+        result = await orchestrator.execute_handoff_chain(chain, initial_query, session_id)
+        return {"code": 20000, "data": result}
     except Exception as e:
-        logger.error("Handoff execution failed", error=str(e))
-        raise HTTPException(status_code=500, detail="交接链执行失败")
+        raise HTTPException(status_code=500, detail=str(e))
