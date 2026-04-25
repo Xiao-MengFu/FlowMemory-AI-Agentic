@@ -18,12 +18,12 @@ router = APIRouter(prefix="/chat", tags=["对话交互"])
 
 @router.post("", summary="流式 ReAct 智能体对话接口 (SSE)")
 async def stream_chat(
-    agent_id: int = Form(..., description="智能体 ID"),
-    message: str = Form("", description="用户文本输入"),
-    files: List[UploadFile] = File(default=[], description="多模态附件"),
-    kb_id: Optional[int] = Form(None, description="知识库 ID"),
-    memory_strategy: str = Form("ring_buffer", description="记忆策略"),
-    enable_tracing: bool = Form(False, description="是否开启执行追踪"),
+    agent_id: int = Form(...),
+    message: str = Form(""),
+    files: List[UploadFile] = File(default=[]),
+    kb_id: Optional[int] = Form(None),
+    memory_strategy: str = Form("ring_buffer"),
+    enable_tracing: bool = Form(False),
     db: AsyncSession = Depends(get_db)
 ):
     try:
@@ -40,13 +40,13 @@ async def stream_chat(
         user_text = message or " ".join([b.get("text", "") for b in content_blocks if b.get("type") == "text"])
 
         rag_context = ""
-        kb_results = []   # 存储检索到的文档片段（用于引用）
+        kb_results = []
         if kb_id:
             kb_res = await db.execute(select(KBModel).where(KBModel.id == kb_id))
             kb_cfg = kb_res.scalar_one_or_none()
             if kb_cfg:
                 kb_results = await RAGService.search(
-                    kb_id=str(kb_cfg.id), query=user_text, top_k=kb_cfg.top_k, 
+                    kb_id=str(kb_cfg.id), query=user_text, top_k=kb_cfg.top_k,
                     threshold=kb_cfg.threshold, rerank_model_id=kb_cfg.rerank_model_id, enable_rerank=True
                 )
                 if kb_results:
@@ -65,24 +65,22 @@ async def stream_chat(
             try:
                 result_data = await engine.run(user_msg=user_text, kb_context=rag_context)
                 response_text = result_data.get("response", "")
-                
-                # 流式输出 token
+
                 for i in range(0, len(response_text), 12):
                     chunk = response_text[i:i+12]
                     yield f"data: {json.dumps({'type': 'token', 'content': chunk}, ensure_ascii=False)}\n\n"
-                
-                # 发送引用列表（citations）
+
                 if kb_results:
                     citations_data = [
                         {"index": i+1, "content": r["content"], "source": r.get("source", "unknown")}
                         for i, r in enumerate(kb_results)
                     ]
                     yield f"data: {json.dumps({'type': 'citations', 'citations': citations_data}, ensure_ascii=False)}\n\n"
-                
+
                 if enable_tracing:
                     yield f"data: {json.dumps({'type': 'trace_ready', 'session_id': session_id}, ensure_ascii=False)}\n\n"
-                    
-                yield f"data: {json.dumps({'type': 'done', 'token_usage': result_data.get('token_usage')}, ensure_ascii=False)}\n\n"
+
+                yield f"data: {json.dumps({'type': 'done', 'token_usage': result_data.get('token_usage', {})}, ensure_ascii=False)}\n\n"
             except Exception as e:
                 logger.error("Agent execution failed", error=str(e), traceback=traceback.format_exc())
                 yield f"data: {json.dumps({'type': 'error', 'message': f'执行异常: {str(e)}'}, ensure_ascii=False)}\n\n"

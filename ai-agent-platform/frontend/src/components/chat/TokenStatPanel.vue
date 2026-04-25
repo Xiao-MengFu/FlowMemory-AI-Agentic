@@ -1,56 +1,28 @@
-<script setup lang="ts">
-import { ref, computed } from 'vue'
-import { NCard, NStatistic, NProgress, NTag, NButton, NIcon } from 'naive-ui'
-import { PieChartOutline, CashOutline } from '@vicons/ionicons5'
-
-interface Props {
-  totalTokens: number
-  promptTokens: number
-  completionTokens: number
-  requestCount: number
-  estimatedCost?: number
-}
-
-const props = defineProps<Props>()
-
-// 计算百分比
-const promptRatio = computed(() => 
-  props.totalTokens > 0 ? Math.round((props.promptTokens / props.totalTokens) * 100) : 0
-)
-const completionRatio = computed(() => 
-  props.totalTokens > 0 ? Math.round((props.completionTokens / props.totalTokens) * 100) : 0
-)
-
-// 估算成本 (按 $0.01/1K tokens 粗略计算)
-const estimatedCost = computed(() => 
-  props.estimatedCost ?? (props.totalTokens * 0.01 / 1000).toFixed(4)
-)
-</script>
-
+<!-- frontend/src/components/chat/TokenStatPanel.vue -->
 <template>
   <n-card size="small" title="📊 Token 统计" class="token-panel">
     <div class="stats-grid">
-      <n-statistic label="总消耗" :value="totalTokens.toLocaleString()" />
+      <n-statistic label="总消耗" :value="formatNumber(totalTokens)" />
       <n-statistic label="请求次数" :value="requestCount" />
       <n-statistic label="估算成本" :value="`$${estimatedCost}`" />
     </div>
 
     <div class="progress-section">
       <div class="progress-label">
-        <span>📥 Prompt: {{ promptTokens.toLocaleString() }} ({{ promptRatio }}%)</span>
-        <span>📤 Completion: {{ completionTokens.toLocaleString() }} ({{ completionRatio }}%)</span>
+        <span>📥 Prompt: {{ formatNumber(promptTokens) }} ({{ promptRatio }}%)</span>
+        <span>📤 Completion: {{ formatNumber(completionTokens) }} ({{ completionRatio }}%)</span>
       </div>
-      <n-progress 
-        type="line" 
-        :percentage="promptRatio" 
+      <n-progress
+        type="line"
+        :percentage="promptRatio"
         :indicator-placement="'inside'"
         processing
         color="#4facfe"
         rail-color="#333"
       />
-      <n-progress 
-        type="line" 
-        :percentage="completionRatio" 
+      <n-progress
+        type="line"
+        :percentage="completionRatio"
         :indicator-placement="'inside'"
         processing
         color="#00f2fe"
@@ -60,10 +32,26 @@ const estimatedCost = computed(() =>
     </div>
 
     <div class="tips">
-      <n-tag size="small" type="warning">💡 成本为估算值，实际以模型厂商账单为准</n-tag>
+      <n-tag size="small" type="warning">💡 成本为估算值（$0.01/1K tokens），实际以模型厂商账单为准</n-tag>
     </div>
   </n-card>
 </template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+
+const props = defineProps<{
+  totalTokens: number
+  promptTokens: number
+  completionTokens: number
+  requestCount: number
+}>()
+
+const formatNumber = (n: number) => n.toLocaleString()
+const promptRatio = computed(() => props.totalTokens > 0 ? Math.round((props.promptTokens / props.totalTokens) * 100) : 0)
+const completionRatio = computed(() => props.totalTokens > 0 ? Math.round((props.completionTokens / props.totalTokens) * 100) : 0)
+const estimatedCost = computed(() => (props.totalTokens * 0.01 / 1000).toFixed(4))
+</script>
 
 <style scoped>
 .token-panel { background: #1e1e22; border: 1px solid #333; }

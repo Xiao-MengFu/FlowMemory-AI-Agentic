@@ -2,6 +2,11 @@
 <template>
   <n-drawer v-model:show="showDrawer" width="500" placement="right">
     <n-drawer-content title="⚙️ 系统配置中心" closable>
+      <!-- 导入导出按钮区域 -->
+      <div style="margin-bottom: 12px; text-align: right;">
+        <ConfigImportExport />
+      </div>
+
       <n-tabs v-model:value="activeTab" type="line" animated>
 
         <!-- ===================== 模型配置（含超参数） ===================== -->
@@ -204,12 +209,12 @@
 
           <n-divider />
 
+          <!-- 🔥 真实 Token 统计（从 chatStore 获取） -->
           <TokenStatPanel
-            :total-tokens="1250"
-            :prompt-tokens="800"
-            :completion-tokens="450"
-            :request-count="3"
-            :estimated-cost="0.0125"
+            :total-tokens="chatStore.tokenStats.totalTokens"
+            :prompt-tokens="chatStore.tokenStats.promptTokens"
+            :completion-tokens="chatStore.tokenStats.completionTokens"
+            :request-count="chatStore.tokenStats.requestCount"
           />
 
           <n-divider />
@@ -251,6 +256,7 @@ import { useConfigStore } from '@/stores/configStore'
 import { useChatStore } from '@/stores/chatStore'
 import TraceViewer from './chat/TraceViewer.vue'
 import TokenStatPanel from './chat/TokenStatPanel.vue'
+import ConfigImportExport from './ConfigImportExport.vue'
 import axios from 'axios'
 
 const props = defineProps<{ show: boolean }>()
