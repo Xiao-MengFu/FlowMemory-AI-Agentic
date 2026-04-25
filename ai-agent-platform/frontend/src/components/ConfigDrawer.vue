@@ -1,10 +1,16 @@
+<!-- frontend/src/components/ConfigDrawer.vue -->
 <script setup lang="ts">
-import { ref, watch, computed } from 'vue'
-import { NDrawer, NDrawerContent, NTabs, NTabPane, NForm, NFormItem, NInput, NSelect, NInputNumber, NSwitch, NSlider, NButton, NTable, NTag, useMessage, NAlert, NDivider } from 'naive-ui'
+import { ref, watch, computed, onMounted } from 'vue'
+import { 
+  NDrawer, NDrawerContent, NTabs, NTabPane, NForm, NFormItem, 
+  NInput, NSelect, NInputNumber, NSwitch, NSlider, NButton, 
+  NTable, NTag, useMessage, NAlert, NDivider, NSpace, NEmpty
+} from 'naive-ui'
 import { useConfigStore } from '@/stores/configStore'
 import { useChatStore } from '@/stores/chatStore'
 import TraceViewer from './chat/TraceViewer.vue'
 import TokenStatPanel from './chat/TokenStatPanel.vue'
+import axios from 'axios'
 
 const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ 'update:show': [val: boolean] }>()
@@ -15,7 +21,7 @@ const configStore = useConfigStore()
 const chatStore = useChatStore()
 const activeTab = ref('models')
 
-// 🔹 模型表单
+// ========== 模型配置 ==========
 const modelForm = ref({ name: '', type: 'llm', base_url: '', api_key: '', model_name: '' })
 const modelTypeOptions = [
   { label: 'LLM (文本大模型)', value: 'llm' },
@@ -24,17 +30,109 @@ const modelTypeOptions = [
   { label: 'Rerank', value: 'rerank' }
 ]
 
-// 🔹 知识库表单
+// ========== 知识库配置 ==========
 const kbForm = ref({ name: '', description: '', embed_model_id: null as number | null, rerank_model_id: null as number | null, chunk_size: 800, top_k: 5 })
 
-// 🔹 Phase 4: 监听 Store 加载
+// ========== 智能体配置（新增）==========
+const selectedAgentId = ref<number | null>(null)
+const editingAgent = ref<any>(null)
+const availableTools = ref<any[]>([])
+
+const agentOptions = computed(() => 
+  configStore.agents.map(a => ({ label: a.name, value: a.id }))
+)
+
+// 获取工具列表
+const fetchToolsList = async () => {
+  try {
+    const res = await axios.get('/api/agents/tools')
+    availableTools.value = res.data.data || []
+  } catch (e) {
+    console.error('Failed to fetch tools', e)
+  }
+}
+
+// 编辑智能体
+const editAgent = async () => {
+  if (!selectedAgentId.value) return
+  try {
+    const res = await axios.get(`/api/agents/${selectedAgentId.value}`)
+    const agent = res.data.data
+    editingAgent.value = {
+      id: agent.id,
+      name: agent.name,
+      sys_prompt: agent.config_json?.sys_prompt || '',
+      model_id: agent.config_json?.model_id || null,
+      tool_names: agent.config_json?.tool_names || [],
+      mcp_servers_str: JSON.stringify(agent.config_json?.mcp_servers || [], null, 2)
+    }
+  } catch (e) {
+    message.error('加载智能体失败')
+  }
+}
+
+// 新建智能体
+const createNewAgent = () => {
+  editingAgent.value = {
+    id: null,
+    name: '',
+    sys_prompt: '',
+    model_id: configStore.models[0]?.id || null,
+    tool_names: [],
+    mcp_servers_str: '[]'
+  }
+}
+
+// 保存智能体
+const saveAgent = async () => {
+  if (!editingAgent.value.name.trim()) {
+    message.warning('智能体名称不能为空')
+    return
+  }
+  if (!editingAgent.value.model_id) {
+    message.warning('请选择关联模型')
+    return
+  }
+  try {
+    let mcp_servers = []
+    try {
+      mcp_servers = JSON.parse(editingAgent.value.mcp_servers_str || '[]')
+    } catch {
+      message.warning('MCP 服务器配置格式错误，已忽略')
+    }
+    const payload = {
+      name: editingAgent.value.name,
+      model_id: editingAgent.value.model_id,
+      sys_prompt: editingAgent.value.sys_prompt,
+      tool_names: editingAgent.value.tool_names,
+      mcp_servers
+    }
+    await configStore.saveAgent(payload)
+    message.success('智能体保存成功')
+    await configStore.fetchAgents()
+    editingAgent.value = null
+    selectedAgentId.value = null
+  } catch (e: any) {
+    message.error(e.response?.data?.detail || '保存失败')
+  }
+}
+
+// ========== 生命周期 ==========
 watch(() => props.show, (val) => {
   if (val) {
     configStore.fetchModels()
     configStore.fetchKnowledgeBases()
+    configStore.fetchAgents()
+    fetchToolsList()
   }
 })
 
+onMounted(() => {
+  configStore.fetchAgents()
+  fetchToolsList()
+})
+
+// ========== 模型和知识库的创建方法 ==========
 const handleCreateModel = async () => {
   try {
     await configStore.createModel(modelForm.value)
@@ -51,6 +149,12 @@ const handleCreateKB = async () => {
     configStore.fetchKnowledgeBases()
     kbForm.value = { name: '', description: '', embed_model_id: null, rerank_model_id: null, chunk_size: 800, top_k: 5 }
   } catch (e: any) { message.error(e.response?.data?.message || '创建失败') }
+}
+
+const availableSkills = ref<any[]>([])
+const fetchSkillsList = async () => {
+  const res = await axios.get('/api/skills')
+  availableSkills.value = res.data.data || []
 }
 </script>
 
@@ -106,7 +210,44 @@ const handleCreateKB = async () => {
           </div>
         </n-tab-pane>
 
-        <!-- 🔹 Phase 4: Tab 3: 记忆系统 -->
+        <!-- Tab 3: 智能体配置（新增） -->
+        <n-tab-pane name="agents" tab="智能体配置">
+          <div class="panel-section">
+            <h3>📦 现有智能体</h3>
+            <n-space align="center">
+              <n-select v-model:value="selectedAgentId" :options="agentOptions" placeholder="选择智能体" style="width: 180px" />
+              <n-button size="small" @click="editAgent">✏️ 编辑</n-button>
+              <n-button size="small" type="primary" @click="createNewAgent">➕ 新建</n-button>
+            </n-space>
+          </div>
+          <div v-if="editingAgent" class="panel-section">
+            <h3>✏️ 编辑智能体</h3>
+            <n-form label-placement="left" label-width="100">
+              <n-form-item label="名称" required>
+                <n-input v-model:value="editingAgent.name" />
+              </n-form-item>
+              <n-form-item label="系统提示词">
+                <n-input v-model:value="editingAgent.sys_prompt" type="textarea" :rows="4" />
+              </n-form-item>
+              <n-form-item label="关联模型">
+                <n-select v-model:value="editingAgent.model_id" :options="configStore.models.map(m => ({ label: m.name, value: m.id }))" />
+              </n-form-item>
+              <n-form-item label="关联技能">
+                <n-select v-model:value="editingAgent.skill_names" multiple :options="availableSkills.map(s => ({ label: s.name, value: s.name }))" />
+              </n-form-item>
+              <n-form-item label="关联工具">
+                <n-select v-model:value="editingAgent.tool_names" multiple :options="availableTools.map(t => ({ label: t.name, value: t.name }))" />
+              </n-form-item>
+              <n-form-item label="MCP 服务器 (JSON)">
+                <n-input v-model:value="editingAgent.mcp_servers_str" type="textarea" :rows="3" placeholder='[{"name": "weather", "url": "http://localhost:8080"}]' />
+              </n-form-item>
+              <n-button type="primary" @click="saveAgent">💾 保存智能体</n-button>
+              <n-button text style="margin-left: 8px" @click="editingAgent = null">取消</n-button>
+            </n-form>
+          </div>
+        </n-tab-pane>
+
+        <!-- Tab 4: 记忆系统 -->
         <n-tab-pane name="memory" tab="记忆系统">
           <n-alert type="info" title="💡 记忆策略说明" style="margin-bottom: 16px">
             不同策略适用于不同场景：RingBuffer 适合短对话，LongTerm 适合长期记忆，Compressed 适合上下文压缩
@@ -132,14 +273,11 @@ const handleCreateKB = async () => {
                 <n-slider v-model:value="chatStore.memoryConfig.retrieval_threshold" :min="0.3" :max="0.9" :step="0.05" />
                 <span class="slider-value">{{ chatStore.memoryConfig.retrieval_threshold }}</span>
               </n-form-item>
-              <n-form-item v-else label="说明">
-                <n-tag type="warning">该策略需要 LLM 支持摘要功能，当前使用默认压缩逻辑</n-tag>
-              </n-form-item>
             </n-form>
           </div>
         </n-tab-pane>
 
-        <!-- 🔹 Phase 4: Tab 4: 执行追踪 & 统计 -->
+        <!-- Tab 5: 执行追踪 & 统计 -->
         <n-tab-pane name="tracing" tab="执行追踪">
           <div class="panel-section">
             <h3>🔍 追踪设置</h3>
@@ -157,10 +295,7 @@ const handleCreateKB = async () => {
               </n-form-item>
             </n-form>
           </div>
-
           <n-divider />
-
-          <!-- Token 统计面板 -->
           <TokenStatPanel 
             :total-tokens="1250" 
             :prompt-tokens="800" 
@@ -168,10 +303,7 @@ const handleCreateKB = async () => {
             :request-count="3"
             :estimated-cost="0.0125"
           />
-
           <n-divider />
-
-          <!-- 最近步骤预览 -->
           <div v-if="chatStore.currentTraceSteps.length > 0" class="trace-preview">
             <h3>📋 最近执行步骤</h3>
             <n-timeline size="small">
@@ -195,7 +327,7 @@ const handleCreateKB = async () => {
     </n-drawer-content>
   </n-drawer>
 
-  <!-- 🔹 集成 TraceViewer 抽屉 -->
+  <!-- 全局 TraceViewer -->
   <TraceViewer v-model:show="chatStore.showTraceDrawer" :session-id="chatStore.activeBranch?.id" />
 </template>
 

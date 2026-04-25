@@ -9,14 +9,27 @@ export interface ModelItem {
 export interface KBItem { 
   id: number; name: string; description: string; vector_db_type: string; embed_model_id: number; created_at: string 
 }
-// ✅ 修复：补全冒号，字段名改为 metadata
 export interface SearchResult { 
   index: number; content: string; score: number; source: string; metadata: Record<string, any> 
+}
+export interface AgentItem {
+  id: number
+  name: string
+  version: number
+  is_active: boolean
+  created_at: string
+  config_json: {
+    model_id: number
+    sys_prompt: string
+    tool_names: string[]
+    mcp_servers: any[]
+  }
 }
 
 export const useConfigStore = defineStore('config', () => {
   const models = ref<ModelItem[]>([])
   const knowledgeBases = ref<KBItem[]>([])
+  const agents = ref<AgentItem[]>([])        // ✅ 新增
   const isLoading = ref(false)
   const errorMsg = ref('')
 
@@ -37,6 +50,15 @@ export const useConfigStore = defineStore('config', () => {
       knowledgeBases.value = res.data.data || []
     } catch (e: any) { errorMsg.value = e.message }
     finally { isLoading.value = false }
+  }
+
+  async function fetchAgents() {
+    try {
+      const res = await axios.get('/api/agents')
+      agents.value = res.data.data || []
+    } catch (e: any) {
+      errorMsg.value = e.message
+    }
   }
 
   async function createKnowledgeBase(payload: any) {
@@ -70,11 +92,40 @@ export const useConfigStore = defineStore('config', () => {
     return res.data.data?.results || []
   }
 
+  // ✅ 新增：创建或更新智能体
+  async function saveAgent(agent: { id?: number; name: string; model_id: number; sys_prompt: string; tool_names: string[]; mcp_servers: any[] }) {
+    if (agent.id) {
+      const res = await axios.put(`/api/agents/${agent.id}`, {
+        name: agent.name,
+        model_id: agent.model_id,
+        sys_prompt: agent.sys_prompt,
+        tool_names: agent.tool_names,
+        mcp_servers: agent.mcp_servers
+      })
+      return res.data
+    } else {
+      const res = await axios.post('/api/agents', {
+        name: agent.name,
+        model_id: agent.model_id,
+        sys_prompt: agent.sys_prompt,
+        tool_names: agent.tool_names,
+        mcp_servers: agent.mcp_servers
+      })
+      return res.data
+    }
+  }
+
+  async function deleteAgent(id: number) {
+    const res = await axios.delete(`/api/agents/${id}`)
+    return res.data
+  }
+
   return { 
-    models, knowledgeBases, isLoading, errorMsg, 
-    embedModels, rerankModels, 
-    fetchModels, fetchKnowledgeBases, 
-    createKnowledgeBase, createModel, 
-    uploadFilesToKB, testSearch 
+    models, knowledgeBases, agents, isLoading, errorMsg,
+    embedModels, rerankModels,
+    fetchModels, fetchKnowledgeBases, fetchAgents,
+    createKnowledgeBase, createModel,
+    uploadFilesToKB, testSearch,
+    saveAgent, deleteAgent
   }
 })

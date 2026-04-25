@@ -26,6 +26,7 @@ from backend.api.endpoints.realtime import router as realtime_router
 from backend.api.endpoints.workflow import router as workflow_router
 from backend.api.endpoints.pipeline import router as pipeline_router
 from backend.api.endpoints.plan import router as plan_router 
+from backend.api.endpoints.skills import router as skills_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -120,6 +121,7 @@ app.include_router(realtime_router, prefix="/api", tags=["实时智能体"])
 app.include_router(workflow_router, prefix="/api", tags=["多智能体协同"])
 app.include_router(pipeline_router, prefix="/api", tags=["高级工作流"])
 app.include_router(plan_router, prefix="/api", tags=["自主任务规划"])
+app.include_router(skills_router, prefix="/api", tags=["技能管理"])
 
 @app.get("/", tags=["Root"])
 async def root():

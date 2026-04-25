@@ -108,3 +108,16 @@ class TokenStat(Base):
         UniqueConstraint('agent_id', 'stat_date', 'model_name', name='uq_agent_date_model'),
         Index('idx_stat_date', 'stat_date')
     )
+
+class SkillConfig(Base):
+    __tablename__ = "skill_configs"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(100), unique=True, nullable=False)
+    description = Column(String(500))
+    skill_type = Column(String(50), nullable=False)  # "builtin", "python", "shell"
+    code = Column(String(5000), nullable=True)       # 自定义 Python 代码
+    parameters = Column(JSON, default={})
+    tags = Column(JSON, default=[])                  # 标签列表
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (Index('idx_skill_type', 'skill_type'),)

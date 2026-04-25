@@ -21,6 +21,7 @@ class AgentCreate(BaseModel):
     model_id: int = Field(..., description="关联的模型配置 ID")
     sys_prompt: str = Field(..., min_length=1, max_length=4000)
     tool_names: Optional[List[str]] = Field(default_factory=list)
+    skill_names: Optional[List[str]] = Field(default_factory=list)
     mcp_servers: Optional[List[Dict]] = Field(default_factory=list)
     config_json: Optional[Dict] = Field(default_factory=dict, description="额外配置参数")
 
