@@ -38,7 +38,6 @@ class RAGService:
         persist_path = persist_path or f"./data/vector_store/{kb_id}"
         os.makedirs(persist_path, exist_ok=True)
         
-        # ✅ 动态加载 Embedding 配置（移除硬编码）
         embed_cfg = await ConfigCache().get_model_by_id(embed_model_id) if embed_model_id else None
         if not embed_cfg:
             raise ValueError(f"Embedding model config not found: {embed_model_id}")
@@ -82,14 +81,12 @@ class RAGService:
             logger.error("KB persist path not found", kb_id=kb_id)
             return None
         
-        # ✅ 修复：从数据库动态获取 embed_model_id，再查缓存
         async with AsyncSessionLocal() as session:
             result = await session.execute(select(KBModel).where(KBModel.id == int(kb_id)))
             kb_cfg = result.scalar_one_or_none()
             if not kb_cfg or not kb_cfg.embed_model_id:
                 logger.error("KB embed_model_id missing", kb_id=kb_id)
                 return None
-            
             embed_cfg = await ConfigCache().get_model_by_id(kb_cfg.embed_model_id)
         
         if not embed_cfg:
@@ -124,7 +121,6 @@ class RAGService:
         if not vector_store:
             return False
         
-        # ✅ 修复：使用传入的分段策略参数，而非硬编码
         splitter = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size, 
             chunk_overlap=chunk_overlap
@@ -134,7 +130,9 @@ class RAGService:
         for file_path in file_paths:
             try:
                 content = cls._read_file(file_path)
-                if not content.strip(): continue
+                if not content.strip():
+                    logger.warning("Empty content", file=file_path)
+                    continue
                 chunks = splitter.split_text(content)
                 for i, chunk in enumerate(chunks):
                     langchain_docs.append(LCDocument(
@@ -161,18 +159,86 @@ class RAGService:
 
     @classmethod
     def _read_file(cls, file_path: str) -> str:
+        """读取文件内容，支持 txt, md, pdf, docx, pptx, epub"""
         ext = os.path.splitext(file_path)[1].lower()
+        
+        # 纯文本文件
         if ext in [".txt", ".md"]:
             with open(file_path, "r", encoding="utf-8") as f:
                 return f.read()
+        
+        # PDF 文件
         elif ext == ".pdf":
             try:
                 import PyPDF2
                 reader = PyPDF2.PdfReader(file_path)
                 return "\n".join(page.extract_text() or "" for page in reader.pages)
             except ImportError:
-                logger.warning("PyPDF2 not installed, skip PDF parsing")
+                logger.warning("PyPDF2 not installed, PDF parsing disabled")
                 return ""
+            except Exception as e:
+                logger.error("PDF parse error", file=file_path, error=str(e))
+                return ""
+        
+        # Word 文档 (.docx)
+        elif ext == ".docx":
+            try:
+                from docx import Document
+                doc = Document(file_path)
+                return "\n".join(para.text for para in doc.paragraphs)
+            except ImportError:
+                logger.warning("python-docx not installed, DOCX parsing disabled")
+                return ""
+            except Exception as e:
+                logger.error("DOCX parse error", file=file_path, error=str(e))
+                return ""
+        
+        # PowerPoint 文档 (.pptx)
+        elif ext == ".pptx":
+            try:
+                from pptx import Presentation
+                prs = Presentation(file_path)
+                text_runs = []
+                for slide in prs.slides:
+                    for shape in slide.shapes:
+                        if hasattr(shape, "text"):
+                            text_runs.append(shape.text)
+                return "\n".join(text_runs)
+            except ImportError:
+                logger.warning("python-pptx not installed, PPTX parsing disabled")
+                return ""
+            except Exception as e:
+                logger.error("PPTX parse error", file=file_path, error=str(e))
+                return ""
+        
+        # EPUB 电子书
+        elif ext == ".epub":
+            try:
+                import ebooklib
+                from ebooklib import epub
+                book = epub.read_epub(file_path)
+                texts = []
+                for item in book.get_items():
+                    if item.get_type() == ebooklib.ITEM_DOCUMENT:
+                        # 使用 BeautifulSoup 提取纯文本
+                        try:
+                            from bs4 import BeautifulSoup
+                            soup = BeautifulSoup(item.get_body_content(), 'html.parser')
+                            texts.append(soup.get_text())
+                        except ImportError:
+                            # 降级：简单移除 HTML 标签
+                            import re
+                            content = item.get_body_content().decode('utf-8', errors='ignore')
+                            text = re.sub(r'<[^>]+>', ' ', content)
+                            texts.append(text)
+                return "\n".join(texts)
+            except ImportError:
+                logger.warning("ebooklib or BeautifulSoup not installed, EPUB parsing disabled")
+                return ""
+            except Exception as e:
+                logger.error("EPUB parse error", file=file_path, error=str(e))
+                return ""
+        
         else:
             logger.warning(f"Unsupported file type: {ext}")
             return ""
@@ -191,7 +257,6 @@ class RAGService:
         if not vector_store:
             return []
         
-        # ✅ 修复：移除断字，正确调用 similarity_search_with_relevance_scores
         raw_docs = vector_store.similarity_search_with_relevance_scores(query, k=top_k * 2)
         if not raw_docs:
             return []

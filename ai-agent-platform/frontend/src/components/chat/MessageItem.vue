@@ -1,8 +1,50 @@
 <!-- frontend/src/components/chat/MessageItem.vue -->
+<template>
+  <div class="message-item" :id="`msg-${messageId}`">
+    <div class="avatar" :class="role">{{ role === 'user' ? '👤' : '🤖' }}</div>
+    <div class="content-wrapper">
+      <div v-if="isEditing" class="edit-box">
+        <NInput v-model:value="editContent" type="textarea" :rows="3" autofocus />
+        <div class="edit-actions">
+          <NButton size="small" @click="handleCancel"><template #icon><NIcon><CloseOutline /></NIcon></template>取消</NButton>
+          <NButton type="primary" size="small" @click="handleSendEdit"><template #icon><NIcon><Send /></NIcon></template>发送</NButton>
+        </div>
+      </div>
+
+      <template v-else>
+        <div class="bubble" :class="role">
+          <div class="bubble-content" ref="bubbleContent" v-html="renderedContent" />
+        </div>
+        
+        <div class="meta-row">
+          <span class="time">{{ new Date(timestamp).toLocaleTimeString() }}</span>
+          <div v-if="versionInfo" class="version-switcher">
+            <NButton size="tiny" text :disabled="!versionInfo.hasPrev" @click="chatStore.switchBranch(versionInfo.prevId!)">◀</NButton>
+            <span>{{ versionInfo.current }} / {{ versionInfo.total }}</span>
+            <NButton size="tiny" text :disabled="!versionInfo.hasNext" @click="chatStore.switchBranch(versionInfo.nextId!)">▶</NButton>
+          </div>
+        </div>
+
+        <div v-if="role === 'user'" class="toolbar">
+          <NTooltip trigger="hover"><template #trigger><NButton text size="tiny" @click="handleEdit"><template #icon><NIcon><CreateOutline /></NIcon></template></NButton></template>编辑</NTooltip>
+          <NTooltip trigger="hover"><template #trigger><NButton text size="tiny" @click="handleCopy"><template #icon><NIcon><CopyOutline /></NIcon></template></NButton></template>复制</NTooltip>
+          <NTooltip trigger="hover"><template #trigger><NButton text size="tiny" type="error" @click="handleDelete"><template #icon><NIcon><TrashOutline /></NIcon></template></NButton></template>删除</NTooltip>
+        </div>
+      </template>
+    </div>
+
+    <!-- 引用弹窗 -->
+    <n-modal v-model:show="showCitationModal" preset="card" title="引用原文" style="width: 600px">
+      <p class="citation-source">来源：{{ currentCitation?.source }}</p>
+      <div class="citation-content">{{ currentCitation?.content }}</div>
+    </n-modal>
+  </div>
+</template>
+
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import { useChatStore } from '@/stores/chatStore'
-import { NButton, NInput, NIcon, NTooltip } from 'naive-ui'
+import { NButton, NInput, NIcon, NTooltip, NModal } from 'naive-ui'
 import { CreateOutline, CopyOutline, TrashOutline, Send, CloseOutline } from '@vicons/ionicons5'
 import MarkdownIt from 'markdown-it'
 
@@ -13,38 +55,69 @@ const chatStore = useChatStore()
 const isEditing = ref(false)
 const editContent = ref('')
 const renderedContent = ref('')
+const bubbleContent = ref<HTMLElement | null>(null)
+const showCitationModal = ref(false)
+const currentCitation = ref<{ index: number; content: string; source: string } | null>(null)
 
-// ✅ 初始化 Markdown 解析器
+// 自定义 Markdown 渲染器：将 [数字] 转为可点击的 span
 const md = new MarkdownIt({ html: true, linkify: true, breaks: true })
+const defaultRender = md.renderer.rules.text || function(tokens, idx, options, env, self) {
+  return self.renderToken(tokens, idx, options)
+}
+md.renderer.rules.text = (tokens, idx, options, env, self) => {
+  const token = tokens[idx]
+  const content = token.content
+  const replaced = content.replace(/\[(\d+)\]/g, (match, num) => {
+    return `<span class="citation" data-idx="${num}">[${num}]</span>`
+  })
+  if (replaced !== content) {
+    return replaced
+  }
+  return defaultRender(tokens, idx, options, env, self)
+}
 
-// 🔹 核心修复：流式渲染防闪烁与未闭合代码块处理
 const updateRender = () => {
   let safeContent = props.content
-  // 统计代码块标记数量
   const codeBlockCount = (safeContent.match(/```/g) || []).length
-  // 如果代码块数量为奇数，说明有未闭合的 ```，自动补全以防止布局崩坏
   if (codeBlockCount % 2 !== 0) {
     safeContent += '\n```'
   }
   renderedContent.value = md.render(safeContent)
 }
 
-// 监听 content 变化，实时重新渲染
+// 监听渲染内容变化，绑定点击事件
+watch(renderedContent, async () => {
+  await nextTick()
+  if (!bubbleContent.value) return
+  const citations = bubbleContent.value.querySelectorAll('.citation')
+  citations.forEach(el => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const idx = parseInt((el as HTMLElement).dataset.idx || '0')
+      const citationsList = chatStore.getCitations(props.messageId)
+      const found = citationsList.find(c => c.index === idx)
+      if (found) {
+        currentCitation.value = found
+        showCitationModal.value = true
+      }
+    })
+  })
+})
+
 watch(() => props.content, updateRender, { immediate: true })
 
+// 版本信息（与原逻辑相同）
 const versionInfo = computed(() => {
   if (props.role !== 'user') return null
   const branch = chatStore.activeBranch
   if (!branch) return null
   const msgIndex = branch.messages.findIndex(m => m.id === props.messageId)
   if (msgIndex === -1) return null
-
   const siblings = Array.from(chatStore.branches.values()).filter(b => {
     const isSameRoot = b.divergeAtIndex === null && msgIndex === 0
     const isDivergedHere = b.divergeAtIndex === msgIndex
     return (isSameRoot || isDivergedHere) && (b.id === branch.id || b.parentBranchId === branch.id || branch.parentBranchId === b.id)
   }).sort((a, b) => a.version - b.version)
-
   if (siblings.length <= 1) return null
   const currentIndex = siblings.findIndex(b => b.id === branch.id)
   return { 
@@ -73,43 +146,6 @@ const handleCopy = async () => {
 const handleDelete = () => { chatStore.softDelete(props.messageId) }
 </script>
 
-<template>
-  <div class="message-item" :id="`msg-${messageId}`">
-    <div class="avatar" :class="role">{{ role === 'user' ? '👤' : '🤖' }}</div>
-    <div class="content-wrapper">
-      <div v-if="isEditing" class="edit-box">
-        <NInput v-model:value="editContent" type="textarea" :rows="3" autofocus />
-        <div class="edit-actions">
-          <NButton size="small" @click="handleCancel"><template #icon><NIcon><CloseOutline /></NIcon></template>取消</NButton>
-          <NButton type="primary" size="small" @click="handleSendEdit"><template #icon><NIcon><Send /></NIcon></template>发送</NButton>
-        </div>
-      </div>
-
-      <template v-else>
-        <!-- ✅ 使用 v-html 渲染经过安全处理的 Markdown -->
-        <div class="bubble" :class="role">
-          <div class="bubble-content" v-html="renderedContent" />
-        </div>
-        
-        <div class="meta-row">
-          <span class="time">{{ new Date(timestamp).toLocaleTimeString() }}</span>
-          <div v-if="versionInfo" class="version-switcher">
-            <NButton size="tiny" text :disabled="!versionInfo.hasPrev" @click="chatStore.switchBranch(versionInfo.prevId!)">◀</NButton>
-            <span>{{ versionInfo.current }} / {{ versionInfo.total }}</span>
-            <NButton size="tiny" text :disabled="!versionInfo.hasNext" @click="chatStore.switchBranch(versionInfo.nextId!)">▶</NButton>
-          </div>
-        </div>
-
-        <div v-if="role === 'user'" class="toolbar">
-          <NTooltip trigger="hover"><template #trigger><NButton text size="tiny" @click="handleEdit"><template #icon><NIcon><CreateOutline /></NIcon></template></NButton></template>编辑</NTooltip>
-          <NTooltip trigger="hover"><template #trigger><NButton text size="tiny" @click="handleCopy"><template #icon><NIcon><CopyOutline /></NIcon></template></NButton></template>复制</NTooltip>
-          <NTooltip trigger="hover"><template #trigger><NButton text size="tiny" type="error" @click="handleDelete"><template #icon><NIcon><TrashOutline /></NIcon></template></NButton></template>删除</NTooltip>
-        </div>
-      </template>
-    </div>
-  </div>
-</template>
-
 <style scoped>
 .message-item { display: flex; gap: 12px; padding: 12px 0; position: relative; }
 .avatar { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0; }
@@ -128,4 +164,29 @@ const handleDelete = () => { chatStore.softDelete(props.messageId) }
 .edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .toolbar { position: absolute; top: 4px; right: 0; opacity: 0; transition: opacity 0.2s; display: flex; gap: 4px; }
 .message-item:hover .toolbar { opacity: 1; }
+
+/* 引用样式 */
+.citation {
+  color: #4facfe;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  transition: color 0.2s;
+}
+.citation:hover {
+  color: #00f2fe;
+}
+.citation-source {
+  font-size: 12px;
+  color: #888;
+  margin-bottom: 8px;
+}
+.citation-content {
+  background: #2a2a2e;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
 </style>
