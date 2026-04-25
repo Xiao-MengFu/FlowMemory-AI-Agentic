@@ -10,7 +10,7 @@
         :show-file-list="false"
         :before-upload="handleBeforeUpload"
         accept=".json"
-        :custom-request="handleImport"
+        :custom-request="customRequest"
       >
         <n-button size="small" :loading="importing">
           <template #icon><n-icon><CloudUploadOutline /></n-icon></template>
@@ -71,6 +71,11 @@ const handleBeforeUpload = (file: File) => {
   return false
 }
 
+const customRequest = async ({ file }: { file: File }) => {
+  // 由于 beforeUpload 已经处理了文件选择，这里不再重复处理，直接返回
+  // 实际上上传动作由 doImport 触发，此函数留空即可
+}
+
 const doImport = async (overwrite: boolean) => {
   if (!pendingFile) return
   importing.value = true
@@ -83,7 +88,7 @@ const doImport = async (overwrite: boolean) => {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
     message.success('配置导入成功，请刷新页面查看')
-    // 可选：触发页面重新加载配置
+    // 可选：刷新页面或重新加载配置
     window.location.reload()
   } catch (e: any) {
     message.error('导入失败: ' + (e.response?.data?.detail || e.message))

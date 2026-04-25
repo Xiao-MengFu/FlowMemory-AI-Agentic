@@ -18,15 +18,16 @@ router = APIRouter(prefix="/chat", tags=["对话交互"])
 
 @router.post("", summary="流式 ReAct 智能体对话接口 (SSE)")
 async def stream_chat(
-    agent_id: int = Form(...),
-    message: str = Form(""),
-    files: List[UploadFile] = File(default=[]),
-    kb_id: Optional[int] = Form(None),
-    memory_strategy: str = Form("ring_buffer"),
-    enable_tracing: bool = Form(False),
+    agent_id: int = Form(..., description="智能体 ID"),
+    message: str = Form("", description="用户文本输入"),
+    files: List[UploadFile] = File(default=[], description="多模态附件"),
+    kb_id: Optional[int] = Form(None, description="知识库 ID"),
+    memory_strategy: str = Form("ring_buffer", description="记忆策略"),
+    enable_tracing: bool = Form(False, description="是否开启执行追踪"),
     db: AsyncSession = Depends(get_db)
 ):
     try:
+        # 查询智能体配置
         result = await db.execute(select(AgentConfig).where(AgentConfig.id == agent_id))
         agent = result.scalar_one_or_none()
         if not agent:
@@ -36,9 +37,11 @@ async def stream_chat(
         sys_prompt = config.get("sys_prompt", "You are a helpful assistant.")
         tool_names = config.get("tool_names", [])
 
+        # 处理多模态输入
         content_blocks = await MultimodalProcessor.process_uploads(files, message)
         user_text = message or " ".join([b.get("text", "") for b in content_blocks if b.get("type") == "text"])
 
+        # RAG 上下文
         rag_context = ""
         kb_results = []
         if kb_id:
@@ -66,10 +69,12 @@ async def stream_chat(
                 result_data = await engine.run(user_msg=user_text, kb_context=rag_context)
                 response_text = result_data.get("response", "")
 
+                # 流式输出 tokens
                 for i in range(0, len(response_text), 12):
                     chunk = response_text[i:i+12]
                     yield f"data: {json.dumps({'type': 'token', 'content': chunk}, ensure_ascii=False)}\n\n"
 
+                # 发送引用列表
                 if kb_results:
                     citations_data = [
                         {"index": i+1, "content": r["content"], "source": r.get("source", "unknown")}

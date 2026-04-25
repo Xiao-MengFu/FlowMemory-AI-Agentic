@@ -7,6 +7,7 @@ from agentscope.tool import Toolkit
 from agentscope.mcp import HttpStatefulClient
 from agentscope.memory import InMemoryMemory
 from agentscope.model import OpenAIChatModel
+from agentscope.formatter import OpenAIChatFormatter
 from backend.core.logger import logger
 from backend.core.config_cache import ConfigCache
 from backend.services.tool_registry import tool_registry
@@ -34,12 +35,15 @@ class AgentEngine:
         if not model_cfg:
             raise ValueError(f"Model config not found: {model_id}")
 
+        generate_kwargs = model_cfg.get("hyperparams", {})
+        # 创建模型实例，增加超时参数（某些版本支持 timeout，这里尝试传递）
         model = OpenAIChatModel(
             model_name=model_cfg["model_name"],
             api_key=model_cfg["api_key"],
             base_url=model_cfg["base_url"].rstrip("/"),
             stream=True,
-            **model_cfg.get("hyperparams", {})
+            generate_kwargs=generate_kwargs,
+            timeout=60  # 增加超时时间到60秒
         )
 
         toolkit = Toolkit()
@@ -63,27 +67,27 @@ class AgentEngine:
                 )
                 toolkit.register_mcp_client(mcp_client)
 
-        # 使用 AgentScope 原生 InMemoryMemory (短期记忆)
         memory = InMemoryMemory()
+        formatter = OpenAIChatFormatter()
 
+        # 暂时禁用 tracing（避免导入错误）
         if enable_tracing:
-            from agentscope.tracing import init_tracer
-            init_tracer(exporters=["console"])
+            logger.warning("Tracing is currently disabled due to import issues. Set enable_tracing=False to suppress this warning.")
 
         self._agent = ReActAgent(
             name=agent_config.get("name", "Agent"),
             sys_prompt=sys_prompt,
             model=model,
+            formatter=formatter,
             toolkit=toolkit if toolkit.tools else None,
-            memory=memory,
-            max_retries=2
+            memory=memory
         )
 
         if history:
             for msg in history:
                 self._agent.memory.add(Msg(msg["role"], msg["content"], role=msg["role"]))
 
-        logger.info(f"AgentEngine built: strategy={memory_strategy}, tracing={enable_tracing}")
+        logger.info(f"AgentEngine built: strategy={memory_strategy}, tracing={enable_tracing} (disabled)")
         return self._agent
 
     async def run(self, user_msg: str, kb_context: str = None) -> Dict[str, Any]:

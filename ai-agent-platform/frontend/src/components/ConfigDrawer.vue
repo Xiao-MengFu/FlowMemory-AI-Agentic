@@ -121,15 +121,30 @@
           </div>
         </n-tab-pane>
 
-        <!-- ===================== 智能体配置 ===================== -->
+        <!-- ===================== 智能体配置（带删除功能） ===================== -->
         <n-tab-pane name="agents" tab="智能体配置">
           <div class="panel-section">
             <h3>📦 现有智能体</h3>
-            <n-space align="center">
-              <n-select v-model:value="selectedAgentId" :options="agentOptions" placeholder="选择智能体" style="width: 180px" />
-              <n-button size="small" @click="editAgent">✏️ 编辑</n-button>
-              <n-button size="small" type="primary" @click="createNewAgent">➕ 新建</n-button>
-            </n-space>
+            <n-empty v-if="configStore.agents.length === 0" description="暂无智能体，请点击下方按钮创建" />
+            <div class="item-list">
+              <div v-for="agent in configStore.agents" :key="agent.id" class="list-item">
+                <div class="model-info">
+                  <span class="model-name">{{ agent.name }}</span>
+                  <n-tag size="small">v{{ agent.version }}</n-tag>
+                  <n-tag v-if="agent.is_active" size="small" type="success">活跃</n-tag>
+                </div>
+                <div class="model-actions">
+                  <n-button size="tiny" @click="selectAndEditAgent(agent.id)">编辑</n-button>
+                  <n-popconfirm @positive-click="deleteAgent(agent.id)">
+                    <template #trigger>
+                      <n-button size="tiny" type="error">删除</n-button>
+                    </template>
+                    确定要删除智能体 "{{ agent.name }}" 吗？此操作不可恢复。
+                  </n-popconfirm>
+                </div>
+              </div>
+            </div>
+            <n-button type="primary" size="small" @click="createNewAgent" style="margin-top: 12px">➕ 新建智能体</n-button>
           </div>
 
           <div v-if="editingAgent" class="panel-section">
@@ -209,7 +224,6 @@
 
           <n-divider />
 
-          <!-- 🔥 真实 Token 统计（从 chatStore 获取） -->
           <TokenStatPanel
             :total-tokens="chatStore.tokenStats.totalTokens"
             :prompt-tokens="chatStore.tokenStats.promptTokens"
@@ -399,12 +413,9 @@ const deleteKnowledgeBase = async (id: number) => {
   }
 }
 
-// ===================== 智能体配置 =====================
-const selectedAgentId = ref<number | null>(null)
+// ===================== 智能体配置（新增删除功能） =====================
 const editingAgent = ref<any>(null)
 const availableTools = ref<any[]>([])
-
-const agentOptions = computed(() => configStore.agents.map(a => ({ label: a.name, value: a.id })))
 
 const fetchToolsList = async () => {
   try {
@@ -413,13 +424,9 @@ const fetchToolsList = async () => {
   } catch (e) { console.error(e) }
 }
 
-const editAgent = async () => {
-  if (!selectedAgentId.value) {
-    message.warning('请先选择一个智能体')
-    return
-  }
+const selectAndEditAgent = async (agentId: number) => {
   try {
-    const res = await axios.get(`/api/agents/${selectedAgentId.value}`)
+    const res = await axios.get(`/api/agents/${agentId}`)
     const agent = res.data.data
     editingAgent.value = {
       id: agent.id,
@@ -466,13 +473,30 @@ const saveAgent = async () => {
       tool_names: editingAgent.value.tool_names,
       mcp_servers
     }
-    await configStore.saveAgent(payload)
-    message.success('智能体保存成功')
+    if (editingAgent.value.id) {
+      await configStore.saveAgent({ ...payload, id: editingAgent.value.id })
+      message.success('智能体已更新')
+    } else {
+      await configStore.saveAgent(payload)
+      message.success('智能体已创建')
+    }
     await configStore.fetchAgents()
     editingAgent.value = null
-    selectedAgentId.value = null
   } catch (e: any) {
-    message.error(e.response?.data?.detail || '保存失败')
+    const err = e.response?.data?.detail || {}
+    const msg = typeof err === 'string' ? err : (err.suggestion || err.message || '保存失败')
+    message.error(msg)
+  }
+}
+
+const deleteAgent = async (id: number) => {
+  try {
+    await configStore.deleteAgent(id)
+    message.success('智能体已删除')
+    await configStore.fetchAgents()
+    if (editingAgent.value?.id === id) editingAgent.value = null
+  } catch (e: any) {
+    message.error(e.response?.data?.detail?.message || '删除失败')
   }
 }
 
